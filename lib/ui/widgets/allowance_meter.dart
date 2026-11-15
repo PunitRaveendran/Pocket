@@ -7,11 +7,11 @@ class AllowanceMeter extends StatelessWidget {
   const AllowanceMeter({
     super.key,
     required this.ratio,
-    required this.caption,
+    this.caption,
   });
 
   final double ratio;
-  final String caption;
+  final String? caption;
 
   @override
   Widget build(BuildContext context) {
@@ -52,8 +52,10 @@ class AllowanceMeter extends StatelessWidget {
             },
           ),
         ),
-        const SizedBox(height: Space.x2),
-        Text(caption, style: TypeScale.caption(t.inkSoft)),
+        if (caption != null && caption!.isNotEmpty) ...[
+          const SizedBox(height: Space.x2),
+          Text(caption!, style: TypeScale.caption(t.inkSoft)),
+        ],
       ],
     );
   }

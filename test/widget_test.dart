@@ -662,6 +662,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Canteen Thali'), findsOneWidget);
   });
+
+  testWidgets('TodayScreen overspent banner is dismissable via the close button', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final overspentTxn = Txn(
+      id: 't_over_1',
+      amountPaise: 50000,
+      direction: Direction.debit,
+      occurredAtMs: DateTime.now().millisecondsSinceEpoch,
+      localDate: LocalDate.today(),
+      merchant: 'Expensive Dinner',
+      categoryId: 'food',
+      bucket: Bucket.daily,
+      note: 'Big dinner',
+    );
+
+    final overspentLedger = Ledger(
+      settings: const Settings(
+        stipendPaise: 3000,
+        cycleStartDay: 1,
+        hideAmounts: false,
+        onboarded: true,
+      ),
+      categories: [Category(id: 'food', name: 'Food', icon: 'food', isSystem: true, sortOrder: 0)],
+      transactions: [overspentTxn],
+      outings: const [],
+    );
+
+    await tester.pumpWidget(_wrap(const TodayScreen(), ledger: overspentLedger));
+    await tester.pumpAndSettle();
+
+    // Verify overspent banner is present
+    expect(find.byTooltip('Dismiss banner'), findsOneWidget);
+    expect(find.textContaining('Reclassify spend to Outings'), findsOneWidget);
+
+    // Tap dismiss
+    await tester.tap(find.byTooltip('Dismiss banner'));
+    await tester.pumpAndSettle();
+
+    // Verify overspent banner is dismissed
+    expect(find.byTooltip('Dismiss banner'), findsNothing);
+    expect(find.textContaining('Reclassify spend to Outings'), findsNothing);
+  });
 }
 
 

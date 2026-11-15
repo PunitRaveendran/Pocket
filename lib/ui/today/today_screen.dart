@@ -31,6 +31,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
   String? _filter;
   LocalDate _selectedDate = LocalDate.today();
   PacingMode? _pacingOverride;
+  final Set<String> _dismissedOverspendKeys = {};
 
   bool get _isToday => _selectedDate == LocalDate.today();
 
@@ -69,7 +70,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
         final int allowancePaise;
         final double usedRatio;
         final String label;
-        final String caption;
+        final String? caption;
         final String? topCategoryName;
         final int topCategoryPaise;
         final PayCycle cycle;
@@ -92,7 +93,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
                   ? 'this week is even'
                   : 'left this week';
           caption = remaining < 0
-              ? Copy.overBy(Money.formatPaise(remaining.abs(), hide: hide))
+              ? null
               : Copy.leftOf(
                   Money.formatPaise(remaining, hide: hide),
                   Money.formatPaise(allowancePaise, hide: hide),
@@ -113,7 +114,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
                   ? 'this month is even'
                   : 'left this month';
           caption = remaining < 0
-              ? Copy.overBy(Money.formatPaise(remaining.abs(), hide: hide))
+              ? null
               : Copy.leftOf(
                   Money.formatPaise(remaining, hide: hide),
                   Money.formatPaise(allowancePaise, hide: hide),
@@ -134,7 +135,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
                   ? Copy.evenToday
                   : Copy.leftToday;
           caption = remaining < 0
-              ? Copy.overBy(Money.formatPaise(remaining.abs(), hide: hide))
+              ? null
               : Copy.leftOf(
                   Money.formatPaise(remaining, hide: hide),
                   Money.formatPaise(allowancePaise, hide: hide),
@@ -143,6 +144,13 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
 
         final figureColor = remaining < 0 ? t.over : t.ink;
         final figure = Money.formatPaise(remaining.abs(), hide: hide);
+
+        final viewKey = isMonthly
+            ? 'month_${cycle.start.ymd}'
+            : isWeekly
+                ? 'week_${weekBudget?.startDate.ymd ?? _selectedDate.ymd}'
+                : 'day_${_selectedDate.ymd}';
+        final isBannerDismissed = _dismissedOverspendKeys.contains(viewKey);
 
         // Filter transactions for this day or week
         final filtered = _filter == null
@@ -513,44 +521,62 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
                       ),
                     ],
                     // Overspend recovery action banner
-                    if (remaining < 0) ...[
+                    if (remaining < 0 && !isBannerDismissed) ...[
                       const SizedBox(height: Space.x4),
-                      InkWell(
-                        onTap: () => showOverspendSheet(
-                          context,
-                          overPaise: remaining.abs(),
-                          date: _selectedDate,
-                          dayTxns: dayTxns,
+                      Container(
+                        decoration: BoxDecoration(
+                          color: t.card,
+                          border: Border.all(color: t.over.withValues(alpha: 0.6)),
+                          borderRadius: BorderRadius.circular(Space.controlRadius),
                         ),
-                        borderRadius: BorderRadius.circular(Space.controlRadius),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: t.card,
-                            border: Border.all(color: t.over.withValues(alpha: 0.6)),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: () => showOverspendSheet(
+                              context,
+                              overPaise: remaining.abs(),
+                              date: _selectedDate,
+                              dayTxns: dayTxns,
+                            ),
                             borderRadius: BorderRadius.circular(Space.controlRadius),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.shield_outlined, size: 20, color: t.over),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Overspent by ${Money.formatPaise(remaining.abs(), hide: hide)} · Manage',
-                                      style: TypeScale.caption(t.over).copyWith(fontWeight: FontWeight.w700),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.shield_outlined, size: 20, color: t.over),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Overspent by ${Money.formatPaise(remaining.abs(), hide: hide)} · Manage',
+                                          style: TypeScale.caption(t.over).copyWith(fontWeight: FontWeight.w700),
+                                        ),
+                                        Text(
+                                          'Reclassify spend to Outings to protect daily allowance',
+                                          style: TypeScale.caption(t.inkSoft).copyWith(fontSize: 11),
+                                        ),
+                                      ],
                                     ),
-                                    Text(
-                                      'Reclassify spend to Outings to protect daily allowance',
-                                      style: TypeScale.caption(t.inkSoft).copyWith(fontSize: 11),
-                                    ),
-                                  ],
-                                ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  IconButton(
+                                    icon: Icon(Icons.close, size: 18, color: t.inkSoft),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                    splashRadius: 16,
+                                    tooltip: 'Dismiss banner',
+                                    onPressed: () {
+                                      HapticFeedback.lightImpact();
+                                      setState(() {
+                                        _dismissedOverspendKeys.add(viewKey);
+                                      });
+                                    },
+                                  ),
+                                ],
                               ),
-                              Icon(Icons.chevron_right, size: 18, color: t.inkSoft),
-                            ],
+                            ),
                           ),
                         ),
                       ),
