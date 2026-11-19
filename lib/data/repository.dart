@@ -122,6 +122,39 @@ class PocketRepository {
   static final Map<String, String> _webMerchantMemory = {};
   static final Map<String, String> _webMerchantAliases = {};
 
+  static const Set<String> genericMerchantBlacklist = {
+    'slice credit',
+    'bank credit',
+    'hdfc credit',
+    'sbi credit',
+    'icici credit',
+    'axis credit',
+    'kotak credit',
+    'jupiter credit',
+    'federal bank credit',
+    'slice payment',
+    'bank payment',
+    'hdfc payment',
+    'sbi payment',
+    'icici payment',
+    'axis payment',
+    'kotak payment',
+    'jupiter payment',
+    'federal bank payment',
+    'credit',
+    'payment',
+    'transfer',
+    'upi credit',
+    'upi payment',
+    'upi transfer',
+  };
+
+  static bool isGenericMerchant(String name) {
+    final clean = name.trim().toLowerCase();
+    if (clean.length < 3) return true;
+    return genericMerchantBlacklist.contains(clean);
+  }
+
   Future<Ledger> load() async {
     if (_isInMemory) {
       return Ledger(
@@ -190,6 +223,15 @@ class PocketRepository {
       for (final r in aliasRows)
         (r['raw_merchant_clean'] as String? ?? ''): (r['display_name'] as String? ?? ''),
     }..remove('');
+
+    // Purge any generic fallback names accidentally saved as aliases
+    final corruptedKeys = aliasMap.keys.where(isGenericMerchant).toList();
+    if (corruptedKeys.isNotEmpty) {
+      for (final badKey in corruptedKeys) {
+        aliasMap.remove(badKey);
+        db.delete('merchant_aliases', where: 'raw_merchant_clean = ?', whereArgs: [badKey]);
+      }
+    }
 
     String appPassword = '';
     final encPassword = map['email_sync_app_password_enc'];
@@ -1377,11 +1419,16 @@ class PocketRepository {
 
   Future<String?> getMerchantAlias(String rawMerchant) async {
     final clean = rawMerchant.trim().toLowerCase();
-    if (clean.isEmpty) return null;
+    if (clean.isEmpty || isGenericMerchant(clean)) return null;
     if (_isInMemory) {
       if (_webMerchantAliases.containsKey(clean)) return _webMerchantAliases[clean];
       for (final e in _webMerchantAliases.entries) {
-        if (clean == e.key || clean.contains(e.key) || e.key.contains(clean)) return e.value;
+        if (!isGenericMerchant(e.key) &&
+            (clean == e.key ||
+                (e.key.length >= 4 && clean.contains(e.key)) ||
+                (clean.length >= 4 && e.key.contains(clean)))) {
+          return e.value;
+        }
       }
       return null;
     }
@@ -1407,8 +1454,10 @@ class PocketRepository {
     for (final r in res) {
       final key = r['raw_merchant_clean'] as String? ?? '';
       final val = r['display_name'] as String? ?? '';
-      if (key.isNotEmpty && (clean.contains(key) || key.contains(clean))) {
-        return val;
+      if (key.length >= 4 && !isGenericMerchant(key)) {
+        if (clean.contains(key) || (clean.length >= 4 && key.contains(clean))) {
+          return val;
+        }
       }
     }
     return null;
@@ -1418,6 +1467,7 @@ class PocketRepository {
     final cleanRaw = rawMerchant.trim().toLowerCase();
     final cleanDisplay = displayName.trim();
     if (cleanRaw.isEmpty || cleanDisplay.isEmpty || cleanRaw == cleanDisplay.toLowerCase()) return;
+    if (isGenericMerchant(cleanRaw)) return; // Never learn an alias for a generic fallback!
 
     if (_isInMemory) {
       _webMerchantAliases[cleanRaw] = cleanDisplay;

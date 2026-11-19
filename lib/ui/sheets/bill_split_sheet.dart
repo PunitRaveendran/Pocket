@@ -92,7 +92,7 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
     super.initState();
     _totalPaise = widget.totalAmountPaise > 0 ? widget.totalAmountPaise : 10000;
     _totalController = TextEditingController(
-      text: '${_totalPaise ~/ 100}',
+      text: Money.formatRupeesWithoutSymbol(_totalPaise),
     );
     _merchantController = TextEditingController(text: widget.merchant);
     _friendsController = TextEditingController();
@@ -122,7 +122,7 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
     final totalFriendsPaise = _totalPaise > 0
         ? (_totalPaise - (_totalPaise ~/ (friendCount + 1)))
         : 0;
-    final perFriendRupees = friendCount > 0 ? (totalFriendsPaise ~/ friendCount) ~/ 100 : 0;
+    final perFriendPaise = friendCount > 0 ? (totalFriendsPaise ~/ friendCount) : 0;
 
     for (final f in _customFriends) {
       f.dispose();
@@ -133,7 +133,7 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
       final name = i < currentNames.length ? currentNames[i] : 'Friend ${i + 1}';
       _customFriends.add(_CustomFriendEntry(
         name: name,
-        amountRupees: perFriendRupees > 0 ? '$perFriendRupees' : '',
+        amountRupees: perFriendPaise > 0 ? Money.formatRupeesWithoutSymbol(perFriendPaise) : '',
       ));
     }
   }
@@ -143,7 +143,7 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
     final people = _computePeopleCount();
     final share = _totalPaise ~/ people;
     if (_isEqualSplit) {
-      _myShareController.text = '${share ~/ 100}';
+      _myShareController.text = Money.formatRupeesWithoutSymbol(share);
     } else {
       _myShareController.clear();
     }
@@ -169,8 +169,8 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
     if (_totalPaise <= 0) return 0;
     if (!_isEqualSplit) {
       if (_myShareController.text.trim().isNotEmpty) {
-        final valRupees = int.tryParse(_myShareController.text.trim()) ?? 0;
-        return (valRupees * 100).clamp(0, _totalPaise);
+        final valPaise = Money.parseRupeesToPaise(_myShareController.text.trim());
+        return valPaise.clamp(0, _totalPaise);
       }
       final friendsSum = _computeFriendsTotalPaise();
       return max(0, _totalPaise - friendsSum);
@@ -183,8 +183,8 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
     if (!_isEqualSplit) {
       var sum = 0;
       for (final f in _customFriends) {
-        final r = int.tryParse(f.amountController.text.trim()) ?? 0;
-        sum += r * 100;
+        final p = Money.parseRupeesToPaise(f.amountController.text.trim());
+        sum += p;
       }
       return sum;
     }
@@ -233,8 +233,7 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
 
   Future<void> _submit() async {
     if (widget.allowEditTotal || _totalPaise <= 0) {
-      final raw = int.tryParse(_totalController.text.trim()) ?? 0;
-      _totalPaise = raw * 100;
+      _totalPaise = Money.parseRupeesToPaise(_totalController.text.trim());
     }
 
     if (_totalPaise <= 0) {
@@ -277,8 +276,7 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
         final name = entry.nameController.text.trim().isNotEmpty
             ? entry.nameController.text.trim()
             : 'Friend ${i + 1}';
-        final rupees = int.tryParse(entry.amountController.text.trim()) ?? 0;
-        final paise = rupees * 100;
+        final paise = Money.parseRupeesToPaise(entry.amountController.text.trim());
         if (paise > 0) {
           friendsList.add((friendName: name, amountPaise: paise));
         }
@@ -423,7 +421,7 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
                             if (widget.allowEditTotal || _totalPaise <= 0)
                               TextField(
                                 controller: _totalController,
-                                keyboardType: TextInputType.number,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                 style: TypeScale.title(t.ink).copyWith(fontSize: 22, fontWeight: FontWeight.w800),
                                 cursorColor: t.accent,
                                 decoration: InputDecoration(
@@ -434,9 +432,8 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
                                   border: InputBorder.none,
                                 ),
                                 onChanged: (v) {
-                                  final num = int.tryParse(v.trim()) ?? 0;
                                   setState(() {
-                                    _totalPaise = num * 100;
+                                    _totalPaise = Money.parseRupeesToPaise(v.trim());
                                     _updateMyShareDefault();
                                   });
                                 },
@@ -709,7 +706,7 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
                                   flex: 2,
                                   child: TextField(
                                     controller: _customFriends[i].amountController,
-                                    keyboardType: TextInputType.number,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                     style: TypeScale.body(t.ink).copyWith(
                                       fontWeight: FontWeight.w700,
                                       fontSize: 14,
@@ -762,7 +759,7 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
                                       style: TypeScale.caption(t.ink).copyWith(fontWeight: FontWeight.w600),
                                     ),
                                     Text(
-                                      'Total ₹${_totalPaise ~/ 100} - Friends ₹${_computeFriendsTotalPaise() ~/ 100}',
+                                      'Total ${Money.formatPaise(_totalPaise)} - Friends ${Money.formatPaise(_computeFriendsTotalPaise())}',
                                       style: TypeScale.caption(t.inkSoft).copyWith(fontSize: 10),
                                     ),
                                   ],
@@ -776,22 +773,22 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
                                     Expanded(
                                       child: TextField(
                                         controller: _myShareController,
-                                        keyboardType: TextInputType.number,
+                                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                         textAlign: TextAlign.end,
                                         style: TypeScale.body(t.accent).copyWith(fontWeight: FontWeight.w800),
                                         cursorColor: t.accent,
                                         decoration: InputDecoration(
                                           prefixText: '₹ ',
-                                          hintText: '${_computeMySharePaise() ~/ 100}',
+                                          hintText: Money.formatRupeesWithoutSymbol(_computeMySharePaise()),
                                           isDense: true,
                                           border: InputBorder.none,
                                         ),
                                         onChanged: (val) {
                                           if (_customFriends.length == 1) {
-                                            final myRupees = int.tryParse(val.trim()) ?? 0;
-                                            final totalRupees = _totalPaise ~/ 100;
-                                            final friendRupees = max(0, totalRupees - myRupees);
-                                            _customFriends.first.amountController.text = '$friendRupees';
+                                            final myPaise = Money.parseRupeesToPaise(val.trim());
+                                            final friendPaise = max(0, _totalPaise - myPaise);
+                                            _customFriends.first.amountController.text =
+                                                Money.formatRupeesWithoutSymbol(friendPaise);
                                           }
                                           setState(() {});
                                         },

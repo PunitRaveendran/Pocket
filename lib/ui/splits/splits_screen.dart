@@ -413,13 +413,25 @@ class _SplitsScreenState extends ConsumerState<SplitsScreen> with AutomaticKeepA
                         icon: Icon(Icons.more_vert, size: 18, color: t.inkSoft),
                         color: t.card,
                         onSelected: (val) {
-                          if (val == 'edit') {
+                          if (val == 'remind') {
+                            _sendReminderMessage(
+                              context,
+                              friendName: item.friendName,
+                              activeSplits: [item],
+                              totalPaise: item.amountPaise,
+                            );
+                          } else if (val == 'edit') {
                             showSplitSheet(context, editing: item);
                           } else if (val == 'delete') {
                             _confirmDelete(context, item);
                           }
                         },
                         itemBuilder: (ctx) => [
+                          if (!item.isSettled && item.direction == SplitDirection.youAreOwed)
+                            PopupMenuItem(
+                              value: 'remind',
+                              child: Text('Send Reminder', style: TypeScale.body(t.accent)),
+                            ),
                           PopupMenuItem(
                             value: 'edit',
                             child: Text('Edit', style: TypeScale.body(t.ink)),
@@ -603,19 +615,52 @@ class _SplitsScreenState extends ConsumerState<SplitsScreen> with AutomaticKeepA
                     ),
                     child: Text('Settle Up', style: TypeScale.caption(t.accent)),
                   ),
+                  if (isOwed) ...[
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        minimumSize: Size.zero,
+                        side: BorderSide(color: t.rule),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(Space.controlRadius),
+                        ),
+                      ),
+                      icon: Icon(Icons.chat_bubble_outline, size: 13, color: t.inkSoft),
+                      label: Text('Remind', style: TypeScale.caption(t.inkSoft)),
+                      onPressed: () => _sendReminderMessage(
+                        context,
+                        friendName: group.friendName,
+                        activeSplits: [group.splits.firstWhere((s) => !s.isSettled)],
+                        totalPaise: group.netPaise,
+                      ),
+                    ),
+                  ],
                   const Spacer(),
                   PopupMenuButton<String>(
                     icon: Icon(Icons.more_vert, size: 18, color: t.inkSoft),
                     color: t.card,
                     onSelected: (val) {
                       final split = group.splits.first;
-                      if (val == 'edit') {
+                      if (val == 'remind') {
+                        _sendReminderMessage(
+                          context,
+                          friendName: group.friendName,
+                          activeSplits: [split],
+                          totalPaise: split.amountPaise,
+                        );
+                      } else if (val == 'edit') {
                         showSplitSheet(context, editing: split);
                       } else if (val == 'delete') {
                         _confirmDelete(context, split);
                       }
                     },
                     itemBuilder: (ctx) => [
+                      if (isOwed)
+                        PopupMenuItem(
+                          value: 'remind',
+                          child: Text('Send Reminder', style: TypeScale.body(t.accent)),
+                        ),
                       PopupMenuItem(
                         value: 'edit',
                         child: Text('Edit', style: TypeScale.body(t.ink)),
@@ -657,6 +702,27 @@ class _SplitsScreenState extends ConsumerState<SplitsScreen> with AutomaticKeepA
                       style: TypeScale.caption(t.accent),
                     ),
                   ),
+                  if (isOwed) ...[
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        minimumSize: Size.zero,
+                        side: BorderSide(color: t.rule),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(Space.controlRadius),
+                        ),
+                      ),
+                      icon: Icon(Icons.chat_bubble_outline, size: 13, color: t.inkSoft),
+                      label: Text('Remind', style: TypeScale.caption(t.inkSoft)),
+                      onPressed: () => _sendReminderMessage(
+                        context,
+                        friendName: group.friendName,
+                        activeSplits: group.splits.where((s) => !s.isSettled).toList(),
+                        totalPaise: group.netPaise,
+                      ),
+                    ),
+                  ],
                   const Spacer(),
                   TextButton(
                     style: TextButton.styleFrom(
@@ -731,13 +797,25 @@ class _SplitsScreenState extends ConsumerState<SplitsScreen> with AutomaticKeepA
                       icon: Icon(Icons.more_vert, size: 16, color: t.inkSoft),
                       color: t.card,
                       onSelected: (val) {
-                        if (val == 'edit') {
+                        if (val == 'remind') {
+                          _sendReminderMessage(
+                            context,
+                            friendName: split.friendName,
+                            activeSplits: [split],
+                            totalPaise: split.amountPaise,
+                          );
+                        } else if (val == 'edit') {
                           showSplitSheet(context, editing: split);
                         } else if (val == 'delete') {
                           _confirmDelete(context, split);
                         }
                       },
                       itemBuilder: (ctx) => [
+                        if (!split.isSettled && split.direction == SplitDirection.youAreOwed)
+                          PopupMenuItem(
+                            value: 'remind',
+                            child: Text('Send Reminder', style: TypeScale.body(t.accent)),
+                          ),
                         PopupMenuItem(
                           value: 'edit',
                           child: Text('Edit', style: TypeScale.body(t.ink)),
@@ -782,6 +860,60 @@ class _SplitsScreenState extends ConsumerState<SplitsScreen> with AutomaticKeepA
             ],
           ],
         ],
+      ),
+    );
+  }
+
+  void _sendReminderMessage(
+    BuildContext context, {
+    required String friendName,
+    required List<FriendSplit> activeSplits,
+    int? totalPaise,
+  }) {
+    HapticFeedback.selectionClick();
+    final buffer = StringBuffer();
+    if (activeSplits.length == 1) {
+      final s = activeSplits.first;
+      final notePart = s.note.trim().isNotEmpty ? ' for "${s.note.trim()}"' : '';
+      buffer.write(
+        'Hey $friendName! Quick reminder from Pocket: you owe ${Money.formatPaise(s.amountPaise)}$notePart. Please UPI / settle up when you can 👍',
+      );
+    } else {
+      final net = totalPaise ?? activeSplits.fold<int>(0, (sum, s) => sum + s.signedPaise);
+      buffer.writeln('Hey $friendName! Quick reminder of our pending splits on Pocket:');
+      for (final s in activeSplits) {
+        final note = s.note.trim().isNotEmpty ? s.note.trim() : 'Split';
+        final dirStr = s.direction == SplitDirection.youAreOwed ? 'you owe' : 'I owe';
+        buffer.writeln('• $note: ${Money.formatPaise(s.amountPaise)} ($dirStr)');
+      }
+      buffer.writeln('Net Balance: ${Money.formatPaise(net.abs())}');
+      buffer.write('Please UPI / settle up when you can 👍');
+    }
+
+    final message = buffer.toString();
+    Clipboard.setData(ClipboardData(text: message));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Copied reminder for $friendName to clipboard!'),
+        action: SnackBarAction(
+          label: 'Preview',
+          onPressed: () {
+            showDialog<void>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: Text('Split Reminder for $friendName'),
+                content: Text(message),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('OK'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        duration: const Duration(seconds: 4),
       ),
     );
   }

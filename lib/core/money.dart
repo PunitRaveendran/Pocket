@@ -4,6 +4,37 @@ class Money {
 
   static int rupeesToPaise(int rupees) => rupees * 100;
 
+  /// Parses a string of rupees (which may contain a decimal point, e.g. "150.50" or "50")
+  /// safely into integer paise without floating point inaccuracy.
+  static int parseRupeesToPaise(String input) {
+    final clean = input.trim();
+    if (clean.isEmpty) return 0;
+    final parts = clean.split('.');
+    if (parts.length == 1) {
+      final r = int.tryParse(parts[0]) ?? 0;
+      return r * 100;
+    }
+    if (parts.length == 2) {
+      final r = int.tryParse(parts[0]) ?? 0;
+      var pStr = parts[1];
+      if (pStr.isEmpty) return r * 100;
+      if (pStr.length == 1) pStr = '${pStr}0';
+      if (pStr.length > 2) pStr = pStr.substring(0, 2);
+      final p = int.tryParse(pStr) ?? 0;
+      return r * 100 + p;
+    }
+    return 0;
+  }
+
+  /// Formats paise as rupee string without currency symbol, including decimals if paise != 0 (e.g. 5000 -> "50", 5050 -> "50.50").
+  static String formatRupeesWithoutSymbol(int paise) {
+    final abs = paise.abs();
+    final rupees = abs ~/ 100;
+    final rem = abs % 100;
+    if (rem == 0) return '$rupees';
+    return '$rupees.${rem.toString().padLeft(2, '0')}';
+  }
+
   static int fromDigitsAndPaise(String rupeeDigits, int paise) {
     final cleaned = rupeeDigits.trim();
     final rupees = cleaned.isEmpty ? 0 : (int.tryParse(cleaned) ?? 0).clamp(0, 9999999);

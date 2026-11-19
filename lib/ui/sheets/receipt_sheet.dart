@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/dates.dart';
 import '../../core/money.dart';
+import '../../core/pdf_export.dart';
 import '../../data/models.dart';
 import '../../state/ledger.dart';
 import '../../theme/app_theme.dart';
@@ -36,7 +37,7 @@ class MonthEndReceiptSheet extends StatelessWidget {
     final ordinary = ordinaryThisCycle(ledger, cycle);
     final extra = extraThisCycle(ledger, cycle);
     final totalSpent = ordinary + extra;
-    final balance = effective - ordinary;
+    final balance = effective - totalSpent;
 
     // Student stats
     var chaiCanteenCount = 0;
@@ -245,7 +246,7 @@ class MonthEndReceiptSheet extends StatelessWidget {
             ),
             const SizedBox(height: Space.x4),
 
-            // Share / Copy buttons
+            // Share / Copy / PDF buttons
             Row(
               children: [
                 Expanded(
@@ -255,8 +256,43 @@ class MonthEndReceiptSheet extends StatelessWidget {
                       backgroundColor: t.card,
                       side: BorderSide(color: t.rule),
                     ),
+                    icon: Icon(Icons.picture_as_pdf_outlined, size: 16, color: t.accent),
+                    label: Text('Download PDF', style: TypeScale.body(t.accent).copyWith(fontWeight: FontWeight.w600)),
+                    onPressed: () async {
+                      try {
+                        final file = await SummaryPdfExporter.saveSummaryPdf(ledger);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Saved to: ${file.path}'),
+                              action: SnackBarAction(
+                                label: 'Copy Path',
+                                onPressed: () => Clipboard.setData(ClipboardData(text: file.path)),
+                              ),
+                              duration: const Duration(seconds: 4),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Failed to download PDF: $e')),
+                          );
+                        }
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: Space.x2),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      backgroundColor: t.card,
+                      side: BorderSide(color: t.rule),
+                    ),
                     icon: Icon(Icons.copy_outlined, size: 16, color: t.ink),
-                    label: Text('Copy Summary', style: TypeScale.body(t.ink)),
+                    label: Text('Copy Text', style: TypeScale.body(t.ink)),
                     onPressed: () {
                       final summaryText = '''
 POCKET MONTH-END RECEIPT
@@ -275,17 +311,15 @@ Top Category: $topCategoryName
                     },
                   ),
                 ),
-                const SizedBox(width: Space.x3),
-                Expanded(
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      backgroundColor: t.accent,
-                      foregroundColor: t.paper,
-                    ),
-                    onPressed: () => Navigator.pop(context),
-                    child: Text('Done', style: TypeScale.body(t.paper)),
+                const SizedBox(width: Space.x2),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                    backgroundColor: t.accent,
+                    foregroundColor: t.paper,
                   ),
+                  onPressed: () => Navigator.pop(context),
+                  child: Text('Done', style: TypeScale.body(t.paper)),
                 ),
               ],
             ),

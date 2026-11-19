@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/dates.dart';
 import '../../core/money.dart';
+import '../../core/pdf_export.dart';
 import '../../data/models.dart';
 import '../../domain/budget.dart';
 import '../../l10n/copy.dart';
@@ -51,8 +53,8 @@ class _InsightsScreenState extends ConsumerState<InsightsScreen> with AutomaticK
         final rolloverPaise = hasCycleOverride ? 0 : rolloverSavingsFromPreviousCycle(ledger, cycle);
         final engine = const BudgetEngine();
 
-        final daysElapsed = today.dateTime.difference(cycle.start.dateTime).inDays + 1;
-        final daysRemaining = cycle.endInclusive.dateTime.difference(today.dateTime).inDays + 1;
+        final daysElapsed = (today.dateTime.difference(cycle.start.dateTime).inDays + 1).clamp(1, cycle.lengthDays);
+        final daysRemaining = (cycle.lengthDays - daysElapsed).clamp(0, cycle.lengthDays);
 
         // Single-pass aggregation of daily net spends
         final dailyNetMap = <LocalDate, int>{};
@@ -125,8 +127,47 @@ class _InsightsScreenState extends ConsumerState<InsightsScreen> with AutomaticK
         final paceDifference = idealPacePaise - ordinary;
         final isAheadOfPace = paceDifference >= 0;
 
+        final totalSpentCycle = ordinary + extra;
+        final remainingInPocket = stipend - totalSpentCycle;
+
         final content = <Widget>[
-          Text('This cycle', style: TypeScale.title(t.ink)),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('This cycle', style: TypeScale.title(t.ink)),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  minimumSize: Size.zero,
+                ),
+                icon: Icon(Icons.picture_as_pdf_outlined, size: 16, color: t.accent),
+                label: Text('Download PDF', style: TypeScale.caption(t.accent).copyWith(fontWeight: FontWeight.w600)),
+                onPressed: () async {
+                  try {
+                    final file = await SummaryPdfExporter.saveSummaryPdf(ledger);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Summary saved to ${file.path}'),
+                          action: SnackBarAction(
+                            label: 'Copy Path',
+                            onPressed: () => Clipboard.setData(ClipboardData(text: file.path)),
+                          ),
+                          duration: const Duration(seconds: 4),
+                        ),
+                      );
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Failed to download PDF: $e')),
+                      );
+                    }
+                  }
+                },
+              ),
+            ],
+          ),
           const SizedBox(height: Space.x2),
           Text(
             'Day $daysElapsed of ${cycle.lengthDays} · $daysRemaining ${daysRemaining == 1 ? 'day' : 'days'} left',
@@ -153,8 +194,15 @@ class _InsightsScreenState extends ConsumerState<InsightsScreen> with AutomaticK
           _Stat(label: 'Spent on outings & trips', value: Money.formatPaise(extra, hide: hide)),
           const Hairline(),
           _Stat(
-            label: 'Total left the pocket',
-            value: Money.formatPaise(ordinary + extra, hide: hide),
+            label: 'Total spent this cycle',
+            value: Money.formatPaise(totalSpentCycle, hide: hide),
+            isBold: true,
+          ),
+          _Stat(
+            label: 'Remaining in pocket',
+            value: Money.formatPaise(remainingInPocket, hide: hide),
+            isBold: true,
+            color: remainingInPocket < 0 ? t.over : t.accent,
           ),
           const SizedBox(height: Space.x3),
           Text(
@@ -581,19 +629,40 @@ class _WeekBar {
 }
 
 class _Stat extends StatelessWidget {
-  const _Stat({required this.label, required this.value});
+  const _Stat({
+    required this.label,
+    required this.value,
+    this.isBold = false,
+    this.color,
+  });
+
   final String label;
   final String value;
+  final bool isBold;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     final t = TokenScope.of(context);
+    final inkColor = color ?? t.ink;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
-          Expanded(child: Text(label, style: TypeScale.body(t.inkSoft))),
-          Text(value, style: TypeScale.money(t.ink, size: 16, height: 24 / 16)),
+          Expanded(
+            child: Text(
+              label,
+              style: isBold
+                  ? TypeScale.body(color ?? t.ink).copyWith(fontWeight: FontWeight.w700)
+                  : TypeScale.body(t.inkSoft),
+            ),
+          ),
+          Text(
+            value,
+            style: TypeScale.money(inkColor, size: 16, height: 24 / 16).copyWith(
+              fontWeight: isBold ? FontWeight.w700 : FontWeight.normal,
+            ),
+          ),
         ],
       ),
     );

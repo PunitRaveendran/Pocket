@@ -10,6 +10,7 @@ import '../../core/backup.dart';
 import '../../core/biometrics.dart';
 import '../../core/export.dart';
 import '../../core/money.dart';
+import '../../core/pdf_export.dart';
 import '../../core/slice_email_parser.dart';
 import '../../data/models.dart';
 import '../../l10n/copy.dart';
@@ -739,6 +740,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
                 ListTile(
                   contentPadding: const EdgeInsets.only(left: Space.margin + 32, right: Space.margin),
+                  leading: Icon(Icons.picture_as_pdf_outlined, size: 18, color: t.accent),
+                  title: Text('Export Summary PDF', style: TypeScale.body(t.ink)),
+                  subtitle: Text('Download monthly financial summary', style: TypeScale.caption(t.inkSoft)),
+                  onTap: () => _exportSummaryPdf(context, ledger),
+                ),
+                ListTile(
+                  contentPadding: const EdgeInsets.only(left: Space.margin + 32, right: Space.margin),
                   leading: Icon(Icons.cleaning_services_outlined, size: 18, color: t.inkSoft),
                   title: Text('Compact & Optimize Storage', style: TypeScale.body(t.ink)),
                   subtitle: Text('Defragments SQLite database pages', style: TypeScale.caption(t.inkSoft)),
@@ -1248,6 +1256,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             content: Text('Removed "$friendName" from saved friends.'),
             duration: const Duration(seconds: 2),
           ),
+        );
+      }
+    }
+  }
+
+  Future<void> _exportSummaryPdf(BuildContext context, Ledger ledger) async {
+    try {
+      final file = await SummaryPdfExporter.saveSummaryPdf(ledger);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Summary PDF downloaded: ${file.path}'),
+            action: SnackBarAction(
+              label: 'Copy Path',
+              onPressed: () => Clipboard.setData(ClipboardData(text: file.path)),
+            ),
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to download PDF: $e')),
         );
       }
     }

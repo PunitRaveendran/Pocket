@@ -25,6 +25,7 @@ class OutingsScreen extends ConsumerStatefulWidget {
 
 class _OutingsScreenState extends ConsumerState<OutingsScreen> {
   OutingsFilter _filter = OutingsFilter.thisMonth;
+  bool _dismissedEmptyBanner = false;
 
   @override
   Widget build(BuildContext context) {
@@ -212,12 +213,12 @@ class _OutingsScreenState extends ConsumerState<OutingsScreen> {
                     ),
                   ),
                 )
-              else
+              else if (!_dismissedEmptyBanner)
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(Space.margin, 0, Space.margin, Space.x4),
                     child: Container(
-                      padding: const EdgeInsets.all(Space.x3),
+                      padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x2),
                       decoration: BoxDecoration(
                         color: t.card,
                         borderRadius: BorderRadius.circular(Space.controlRadius),
@@ -232,6 +233,18 @@ class _OutingsScreenState extends ConsumerState<OutingsScreen> {
                               'No extra spends recorded this month. Previous outings are shown below.',
                               style: TypeScale.caption(t.inkSoft),
                             ),
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            icon: Icon(Icons.close, size: 16, color: t.inkSoft),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                            splashRadius: 16,
+                            tooltip: 'Dismiss',
+                            onPressed: () {
+                              HapticFeedback.lightImpact();
+                              setState(() => _dismissedEmptyBanner = true);
+                            },
                           ),
                         ],
                       ),

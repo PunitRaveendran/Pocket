@@ -137,8 +137,7 @@ class _SpendSheetState extends ConsumerState<SpendSheet> {
     }
 
     if (_direction == Direction.debit) {
-      final friendShareRupees = int.tryParse(_friendShareController.text.trim()) ?? 0;
-      final friendSharePaise = friendShareRupees * 100;
+      final friendSharePaise = Money.parseRupeesToPaise(_friendShareController.text.trim());
       final friendName = _friendNameController.text.trim();
 
       if (_splitWithFriend && friendName.isNotEmpty && friendSharePaise > 0) {
@@ -527,7 +526,8 @@ class _SpendSheetState extends ConsumerState<SpendSheet> {
                         if (_splitWithFriend &&
                             _friendShareController.text.trim().isEmpty &&
                             _amount.paiseTotal > 0) {
-                          _friendShareController.text = '${(_amount.paiseTotal ~/ 200)}';
+                          _friendShareController.text =
+                              Money.formatRupeesWithoutSymbol(_amount.paiseTotal ~/ 2);
                         }
                       });
                     },
@@ -612,13 +612,13 @@ class _SpendSheetState extends ConsumerState<SpendSheet> {
                                 flex: 2,
                                 child: TextField(
                                   controller: _friendShareController,
-                                  keyboardType: TextInputType.number,
+                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                   style: TypeScale.body(t.ink),
                                   cursorColor: t.accent,
                                   decoration: InputDecoration(
                                     labelText: "Their share (₹)",
                                     labelStyle: TypeScale.caption(t.inkSoft),
-                                    hintText: 'e.g. 150',
+                                    hintText: 'e.g. 150.50',
                                     isDense: true,
                                     border: UnderlineInputBorder(borderSide: BorderSide(color: t.rule)),
                                   ),
@@ -630,14 +630,13 @@ class _SpendSheetState extends ConsumerState<SpendSheet> {
                           const SizedBox(height: 8),
                           Builder(
                             builder: (context) {
-                              final friendRupees = int.tryParse(_friendShareController.text.trim()) ?? 0;
-                              final totalRupees = _amount.paiseTotal ~/ 100;
-                              final myRupees = max(0, totalRupees - friendRupees);
+                              final friendPaise = Money.parseRupeesToPaise(_friendShareController.text.trim());
+                              final myPaise = max(0, _amount.paiseTotal - friendPaise);
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Your share: ₹$myRupees (debited to Today) · Friend owes: ₹$friendRupees (in Splits)',
+                                    'Your share: ${Money.formatPaise(myPaise)} (debited to Today) · Friend owes: ${Money.formatPaise(friendPaise)} (in Splits)',
                                     style: TypeScale.caption(t.accent).copyWith(fontSize: 11, fontWeight: FontWeight.w600),
                                   ),
                                   const SizedBox(height: 4),

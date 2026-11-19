@@ -600,6 +600,39 @@ class Settings {
   );
 }
 
+const Set<String> kGenericMerchantBlacklist = {
+  'slice credit',
+  'bank credit',
+  'hdfc credit',
+  'sbi credit',
+  'icici credit',
+  'axis credit',
+  'kotak credit',
+  'jupiter credit',
+  'federal bank credit',
+  'slice payment',
+  'bank payment',
+  'hdfc payment',
+  'sbi payment',
+  'icici payment',
+  'axis payment',
+  'kotak payment',
+  'jupiter payment',
+  'federal bank payment',
+  'credit',
+  'payment',
+  'transfer',
+  'upi credit',
+  'upi payment',
+  'upi transfer',
+};
+
+bool isGenericMerchant(String name) {
+  final clean = name.trim().toLowerCase();
+  if (clean.length < 3) return true;
+  return kGenericMerchantBlacklist.contains(clean);
+}
+
 class Ledger {
   const Ledger({
     required this.settings,
@@ -646,7 +679,7 @@ class Ledger {
   /// to user's learned friendly display alias (e.g. "Sneh", "Instamart").
   String resolveMerchantName(String raw) {
     final clean = raw.trim().toLowerCase();
-    if (clean.isEmpty) return raw;
+    if (clean.isEmpty || isGenericMerchant(clean)) return raw;
 
     // 1. Exact match in learned aliases
     if (merchantAliases.containsKey(clean)) {
@@ -655,8 +688,10 @@ class Ledger {
 
     // 2. Substring match
     for (final entry in merchantAliases.entries) {
-      if (entry.key.isEmpty) continue;
-      if (clean == entry.key || clean.contains(entry.key) || entry.key.contains(clean)) {
+      if (entry.key.length < 4 || isGenericMerchant(entry.key)) continue;
+      if (clean == entry.key ||
+          clean.contains(entry.key) ||
+          (clean.length >= 4 && entry.key.contains(clean))) {
         return entry.value;
       }
     }

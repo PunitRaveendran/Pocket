@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Pre-API 31 fallback dark theme -->
+    <color name="widget_background">#201914</color>
+    <color name="widget_stroke">#342A21</color>
+    <color name="widget_title">#E08A5C</color>
+    <color name="widget_amount">#F5ECE0</color>
+    <color name="widget_caption">#B3A391</color>
+    <color name="widget_progress_track">#342A21</color>
+    <color name="widget_progress_fill">#E08A5C</color>
+</resources>
+

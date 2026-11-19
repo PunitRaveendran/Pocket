@@ -3,4 +3,6 @@
     <string name="app_name">Pocket</string>
     <string name="quick_spend_title">Quick Spend</string>
     <string name="quick_spend_long">Quick Add Spend</string>
+    <string name="widget_name">Pocket Daily Allowance</string>
+    <string name="widget_description">Shows today\'s remaining allowance and burn progress</string>
 </resources>

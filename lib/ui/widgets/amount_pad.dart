@@ -6,14 +6,38 @@ import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 
 class AmountValue {
-  const AmountValue({required this.rupeeDigits, required this.paise});
+  const AmountValue({
+    required this.rupeeDigits,
+    required this.paise,
+    this.isDecimalMode = false,
+    this.decimalDigits = '',
+  });
+
   final String rupeeDigits;
   final int paise;
+  final bool isDecimalMode;
+  final String decimalDigits;
 
-  int get paiseTotal => Money.fromDigitsAndPaise(rupeeDigits, paise);
+  int get paiseTotal {
+    if (isDecimalMode) {
+      final safePaise = decimalDigits.isEmpty
+          ? 0
+          : decimalDigits.length == 1
+              ? (int.tryParse(decimalDigits) ?? 0) * 10
+              : (int.tryParse(decimalDigits.substring(0, 2)) ?? 0);
+      return Money.fromDigitsAndPaise(rupeeDigits, safePaise);
+    }
+    return Money.fromDigitsAndPaise(rupeeDigits, paise);
+  }
 
   static AmountValue fromPaise(int paise) {
-    return AmountValue(rupeeDigits: '${paise ~/ 100}', paise: paise % 100);
+    final rem = paise % 100;
+    return AmountValue(
+      rupeeDigits: '${paise ~/ 100}',
+      paise: rem,
+      isDecimalMode: rem > 0,
+      decimalDigits: rem > 0 ? rem.toString().padLeft(2, '0') : '',
+    );
   }
 }
 
@@ -27,8 +51,19 @@ class AmountDisplay extends StatelessWidget {
     final t = TokenScope.of(context);
     final rupees = int.tryParse(value.rupeeDigits) ?? 0;
     final grouped = Money.groupRupees(rupees);
-    final paise = value.paise.toString().padLeft(2, '0');
-    final text = '₹$grouped.$paise';
+    final String paiseStr;
+    if (value.isDecimalMode) {
+      if (value.decimalDigits.isEmpty) {
+        paiseStr = '00';
+      } else if (value.decimalDigits.length == 1) {
+        paiseStr = '${value.decimalDigits}0';
+      } else {
+        paiseStr = value.decimalDigits.substring(0, 2);
+      }
+    } else {
+      paiseStr = value.paise.toString().padLeft(2, '0');
+    }
+    final text = '₹$grouped.$paiseStr';
     return Semantics(
       liveRegion: true,
       value: Money.spokenRupees(value.paiseTotal),
@@ -59,20 +94,58 @@ class AmountPad extends StatelessWidget {
 
   void _digit(String d) {
     HapticFeedback.selectionClick();
-    var digits = value.rupeeDigits;
-    final newPaise = clearOnFirstDigit ? 0 : value.paise;
     if (clearOnFirstDigit) {
-      digits = d;
       onFirstDigitCleared?.call();
-    } else {
-      if (digits.length >= 7) return;
-      if (digits == '0') {
-        digits = d;
-      } else {
-        digits = digits + d;
-      }
+      onChanged(AmountValue(rupeeDigits: d, paise: 0, isDecimalMode: false, decimalDigits: ''));
+      return;
     }
-    onChanged(AmountValue(rupeeDigits: digits, paise: newPaise));
+
+    if (value.isDecimalMode) {
+      if (value.decimalDigits.length >= 2) return;
+      final newDecimal = value.decimalDigits + d;
+      final p = newDecimal.length == 1 ? (int.tryParse(newDecimal) ?? 0) * 10 : (int.tryParse(newDecimal) ?? 0);
+      onChanged(AmountValue(
+        rupeeDigits: value.rupeeDigits,
+        paise: p,
+        isDecimalMode: true,
+        decimalDigits: newDecimal,
+      ));
+      return;
+    }
+
+    var digits = value.rupeeDigits;
+    if (digits.length >= 7) return;
+    if (digits == '0') {
+      digits = d;
+    } else {
+      digits = digits + d;
+    }
+    onChanged(AmountValue(
+      rupeeDigits: digits,
+      paise: value.paise,
+      isDecimalMode: false,
+      decimalDigits: '',
+    ));
+  }
+
+  void _decimalPoint() {
+    HapticFeedback.selectionClick();
+    if (clearOnFirstDigit) {
+      onFirstDigitCleared?.call();
+      onChanged(const AmountValue(
+        rupeeDigits: '0',
+        paise: 0,
+        isDecimalMode: true,
+        decimalDigits: '',
+      ));
+      return;
+    }
+    onChanged(AmountValue(
+      rupeeDigits: value.rupeeDigits,
+      paise: value.paise,
+      isDecimalMode: true,
+      decimalDigits: value.decimalDigits,
+    ));
   }
 
   void _backspace() {
@@ -82,13 +155,38 @@ class AmountPad extends StatelessWidget {
       onChanged(const AmountValue(rupeeDigits: '0', paise: 0));
       return;
     }
+
+    if (value.isDecimalMode) {
+      if (value.decimalDigits.isNotEmpty) {
+        final newDec = value.decimalDigits.substring(0, value.decimalDigits.length - 1);
+        final p = newDec.isEmpty ? 0 : (newDec.length == 1 ? (int.tryParse(newDec) ?? 0) * 10 : (int.tryParse(newDec) ?? 0));
+        onChanged(AmountValue(
+          rupeeDigits: value.rupeeDigits,
+          paise: p,
+          isDecimalMode: true,
+          decimalDigits: newDec,
+        ));
+      } else {
+        // Exit decimal mode back to rupees
+        onChanged(AmountValue(
+          rupeeDigits: value.rupeeDigits,
+          paise: 0,
+          isDecimalMode: false,
+          decimalDigits: '',
+        ));
+      }
+      return;
+    }
+
     if (value.rupeeDigits.length <= 1) {
       onChanged(const AmountValue(rupeeDigits: '0', paise: 0));
       return;
     }
     onChanged(AmountValue(
       rupeeDigits: value.rupeeDigits.substring(0, value.rupeeDigits.length - 1),
-      paise: value.paise,
+      paise: 0,
+      isDecimalMode: false,
+      decimalDigits: '',
     ));
   }
 
@@ -99,7 +197,12 @@ class AmountPad extends StatelessWidget {
     final current = int.tryParse(value.rupeeDigits) ?? 0;
     final updated = current + addRupees;
     if (updated > 999999) return;
-    onChanged(AmountValue(rupeeDigits: '$updated', paise: cleared ? 0 : value.paise));
+    onChanged(AmountValue(
+      rupeeDigits: '$updated',
+      paise: cleared ? 0 : value.paise,
+      isDecimalMode: false,
+      decimalDigits: '',
+    ));
   }
 
   @override
@@ -110,7 +213,7 @@ class AmountPad extends StatelessWidget {
       ['1', '2', '3'],
       ['4', '5', '6'],
       ['7', '8', '9'],
-      ['', '0', '⌫'],
+      ['.', '0', '⌫'],
     ];
     return Column(
       children: [
@@ -145,15 +248,17 @@ class AmountPad extends StatelessWidget {
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.all(4),
-                    child: k.isEmpty
-                        ? const SizedBox(height: 52)
-                        : _Key(
-                            label: k,
-                            color: t.ink,
-                            soft: t.inkSoft,
-                            tint: t.accentTint,
-                            onTap: k == '⌫' ? _backspace : () => _digit(k),
-                          ),
+                    child: _Key(
+                      label: k,
+                      color: t.ink,
+                      soft: t.inkSoft,
+                      tint: t.accentTint,
+                      onTap: k == '.'
+                          ? _decimalPoint
+                          : k == '⌫'
+                              ? _backspace
+                              : () => _digit(k),
+                    ),
                   ),
                 ),
             ],

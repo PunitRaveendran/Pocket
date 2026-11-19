@@ -1,10 +1,13 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../../core/dates.dart';
 import '../../core/money.dart';
+import '../../data/database.dart';
 import '../../data/models.dart';
 import '../../domain/budget.dart';
 import '../../l10n/copy.dart';
@@ -31,7 +34,44 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
   String? _filter;
   LocalDate _selectedDate = LocalDate.today();
   PacingMode? _pacingOverride;
-  final Set<String> _dismissedOverspendKeys = {};
+  static final Set<String> _dismissedAlertKeys = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDismissedAlerts();
+  }
+
+  Future<void> _loadDismissedAlerts() async {
+    try {
+      final db = await PocketDatabase.instance.db;
+      final rows = await db.query('settings', where: 'key = ?', whereArgs: ['dismissed_alerts']);
+      if (rows.isNotEmpty && mounted) {
+        final raw = rows.first['value'] as String?;
+        if (raw != null && raw.isNotEmpty) {
+          final list = jsonDecode(raw) as List<dynamic>;
+          setState(() {
+            _dismissedAlertKeys.addAll(list.map((e) => e.toString()));
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _dismissAlert(String key) async {
+    HapticFeedback.lightImpact();
+    setState(() {
+      _dismissedAlertKeys.add(key);
+    });
+    try {
+      final db = await PocketDatabase.instance.db;
+      await db.insert(
+        'settings',
+        {'key': 'dismissed_alerts', 'value': jsonEncode(_dismissedAlertKeys.toList())},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (_) {}
+  }
 
   bool get _isToday => _selectedDate == LocalDate.today();
 
@@ -150,7 +190,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
             : isWeekly
                 ? 'week_${weekBudget?.startDate.ymd ?? _selectedDate.ymd}'
                 : 'day_${_selectedDate.ymd}';
-        final isBannerDismissed = _dismissedOverspendKeys.contains(viewKey);
+        final isBannerDismissed = _dismissedAlertKeys.contains(viewKey);
+        final isCrunchDismissed = _dismissedAlertKeys.contains('crunch_${cycle.start.ymd}');
+        final isPiggyDismissed = _dismissedAlertKeys.contains('piggy_${cycle.start.ymd}');
 
         // Filter transactions for this day or week
         final filtered = _filter == null
@@ -510,7 +552,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
                     ),
                     const SizedBox(height: Space.x3),
                     AllowanceMeter(ratio: usedRatio, caption: caption),
-                    if (remaining < 0 && topCategoryName != null) ...[
+                    if (remaining < 0 && topCategoryName != null && !isBannerDismissed) ...[
                       const SizedBox(height: Space.x2),
                       Text(
                         Copy.categoryTook(
@@ -567,12 +609,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
                                     constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                                     splashRadius: 16,
                                     tooltip: 'Dismiss banner',
-                                    onPressed: () {
-                                      HapticFeedback.lightImpact();
-                                      setState(() {
-                                        _dismissedOverspendKeys.add(viewKey);
-                                      });
-                                    },
+                                    onPressed: () => _dismissAlert(viewKey),
                                   ),
                                 ],
                               ),
@@ -581,7 +618,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
                         ),
                       ),
                     ],
-                    if (isCrunchMode) ...[
+                    if (isCrunchMode && !isCrunchDismissed) ...[
                       const SizedBox(height: Space.x2),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -600,7 +637,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Month-End Crunch Mode: ₹${pacePaise ~/ 100}/day left for $daysRemainingInCycle days',
+                                    'Month-End Crunch Mode: ${Money.formatPaise(pacePaise)}/day left for $daysRemainingInCycle days',
                                     style: TypeScale.caption(t.over).copyWith(fontWeight: FontWeight.w700),
                                   ),
                                   Text(
@@ -610,11 +647,20 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
                                 ],
                               ),
                             ),
+                            const SizedBox(width: 4),
+                            IconButton(
+                              icon: Icon(Icons.close, size: 18, color: t.inkSoft),
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              splashRadius: 16,
+                              tooltip: 'Dismiss crunch alert',
+                              onPressed: () => _dismissAlert('crunch_${cycle.start.ymd}'),
+                            ),
                           ],
                         ),
                       ),
                     ],
-                    if (piggyPaise > 0) ...[
+                    if (piggyPaise > 0 && !isPiggyDismissed) ...[
                       const SizedBox(height: Space.x2),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
@@ -629,9 +675,18 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'Outings Piggy Bank: ₹${piggyPaise ~/ 100} saved from past unspent days',
+                                'Outings Piggy Bank: ${Money.formatPaise(piggyPaise)} saved from past unspent days',
                                 style: TypeScale.caption(t.accent).copyWith(fontWeight: FontWeight.w600),
                               ),
+                            ),
+                            const SizedBox(width: 4),
+                            IconButton(
+                              icon: Icon(Icons.close, size: 18, color: t.inkSoft),
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              splashRadius: 16,
+                              tooltip: 'Dismiss piggy bank alert',
+                              onPressed: () => _dismissAlert('piggy_${cycle.start.ymd}'),
                             ),
                           ],
                         ),

@@ -19,12 +19,17 @@ class AuthGate extends ConsumerStatefulWidget {
 class _AuthGateState extends ConsumerState<AuthGate> with WidgetsBindingObserver {
   bool _unlocked = false;
   DateTime? _pausedAt;
+  bool _isAuthenticating = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _checkAuth());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_unlocked) {
+        _checkAuth();
+      }
+    });
   }
 
   @override
@@ -39,6 +44,7 @@ class _AuthGateState extends ConsumerState<AuthGate> with WidgetsBindingObserver
       _pausedAt = DateTime.now();
     } else if (state == AppLifecycleState.resumed) {
       final paused = _pausedAt;
+      _pausedAt = null;
       if (paused != null && DateTime.now().difference(paused).inSeconds > 45) {
         final biometricEnabled = ref.read(ledgerProvider).valueOrNull?.settings.biometricEnabled ?? false;
         if (biometricEnabled && mounted) {
@@ -50,6 +56,8 @@ class _AuthGateState extends ConsumerState<AuthGate> with WidgetsBindingObserver
   }
 
   Future<void> _checkAuth() async {
+    if (_unlocked || _isAuthenticating) return;
+
     final ledger = ref.read(ledgerProvider).valueOrNull;
     if (ledger == null) return;
     if (!ledger.settings.biometricEnabled) {
@@ -57,16 +65,21 @@ class _AuthGateState extends ConsumerState<AuthGate> with WidgetsBindingObserver
       return;
     }
 
-    final success = await BiometricService.instance.authenticate();
-    if (mounted && success) {
-      setState(() => _unlocked = true);
+    _isAuthenticating = true;
+    try {
+      final success = await BiometricService.instance.authenticate();
+      if (mounted && success) {
+        setState(() => _unlocked = true);
+      }
+    } finally {
+      _isAuthenticating = false;
     }
   }
 
   @override
   Widget build(BuildContext context) {
     ref.listen(ledgerProvider, (previous, next) {
-      if (!_unlocked && next.hasValue) {
+      if (!_unlocked && !_isAuthenticating && (previous == null || !previous.hasValue) && next.hasValue) {
         _checkAuth();
       }
     });

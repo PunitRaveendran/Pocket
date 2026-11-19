@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/dates.dart';
+import '../core/glance_widget.dart';
 import '../core/slice_email_sync.dart';
 import '../core/sms_sync_service.dart';
 import '../data/database.dart';
@@ -38,6 +39,7 @@ class LedgerNotifier extends AsyncNotifier<Ledger> {
   @override
   Future<Ledger> build() async {
     final ledger = await _repo.load();
+    GlanceWidgetService.update(ledger);
     Future.delayed(const Duration(milliseconds: 500), () {
       if (ledger.settings.smsSyncEnabled) {
         syncSms();
@@ -82,6 +84,10 @@ class LedgerNotifier extends AsyncNotifier<Ledger> {
       );
     } else {
       state = AsyncData(loaded);
+    }
+    final current = state.valueOrNull;
+    if (current != null) {
+      GlanceWidgetService.update(current);
     }
   }
 
