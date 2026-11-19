@@ -11,14 +11,14 @@ import '../state/ledger.dart';
 class SummaryPdfExporter {
   const SummaryPdfExporter._();
 
-  /// Formats paise into clean printable Rupees without requiring custom font assets.
+  /// Formats paise into clean printable Rupees (e.g. Rs. 1,234.50 or Rs. 500)
+  /// using standard PDF typography without requiring embedded font assets.
   static String _formatRupees(int paise, {bool withSign = false}) {
-    final sign = withSign && paise > 0 ? '+' : (paise < 0 ? '-' : '');
+    final sign = withSign ? (paise > 0 ? '+' : (paise < 0 ? '-' : '')) : (paise < 0 ? '-' : '');
     final abs = paise.abs();
     final rupees = abs ~/ 100;
     final rem = abs % 100;
 
-    // Simple thousands grouping
     final n = rupees.toString();
     final last3 = n.length > 3 ? n.substring(n.length - 3) : n;
     final rest = n.length > 3 ? n.substring(0, n.length - 3) : '';
@@ -28,11 +28,30 @@ class SummaryPdfExporter {
     return '$sign Rs. $grouped.${rem.toString().padLeft(2, '0')}';
   }
 
-  /// Builds a PDF Document containing the financial summary for the current cycle.
-  static Future<pw.Document> buildPdf(Ledger ledger) async {
+  /// Sanitizes text to Latin-1/ASCII safe characters so PDF Helvetica font
+  /// renders cleanly without throwing or printing missing-glyph warnings.
+  static String _cleanPdfText(String text) {
+    final s = text
+        .replaceAll('·', '-')
+        .replaceAll('•', '-')
+        .replaceAll('₹', 'Rs.')
+        .replaceAll('–', '-')
+        .replaceAll('—', '-');
+    final buffer = StringBuffer();
+    for (final rune in s.runes) {
+      if (rune <= 255) {
+        buffer.writeCharCode(rune);
+      }
+    }
+    return buffer.toString().trim();
+  }
+
+  /// Builds a multi-page PDF document containing the executive financial summary,
+  /// category breakdown, and the complete itemized transaction ledger.
+  static Future<pw.Document> buildPdf(Ledger ledger, {PayCycle? targetCycle}) async {
     final pdf = pw.Document();
     final today = LocalDate.today();
-    final cycle = PayCycle.containing(today, ledger.settings.cycleStartDay);
+    final cycle = targetCycle ?? PayCycle.containing(today, ledger.settings.cycleStartDay);
     final s = ledger.settings;
 
     final stipend = s.stipendPaise;
@@ -47,25 +66,42 @@ class SummaryPdfExporter {
         '${DateFormat('d MMM yyyy').format(cycle.start.dateTime)} - ${DateFormat('d MMM yyyy').format(cycle.endInclusive.dateTime)}';
     final printedAtStr = DateFormat('d MMM yyyy, HH:mm').format(DateTime.now());
 
-    // Analytics
+    // Filter and chronologically sort all transactions for the cycle
+    final cycleTxns = ledger.transactions.where((t) => cycle.contains(t.localDate)).toList()
+      ..sort((a, b) => a.occurredAtMs.compareTo(b.occurredAtMs));
+
     var chaiCanteenCount = 0;
     var largestSpend = 0;
     var largestMerchant = '';
+    var debitCount = 0;
+    var creditCount = 0;
+    var totalCreditPaise = 0;
     final catMap = <String, int>{};
 
-    for (final t in ledger.transactions) {
-      if (!cycle.contains(t.localDate)) continue;
-      if (t.direction != Direction.debit) continue;
+    for (final t in cycleTxns) {
+      if (t.direction == Direction.debit) {
+        debitCount++;
+        catMap[t.categoryId] = (catMap[t.categoryId] ?? 0) + t.amountPaise;
 
-      final m = t.merchant.toLowerCase();
-      if (m.contains('chai') || m.contains('tea') || m.contains('canteen') || m.contains('coffee') || m.contains('samosa')) {
-        chaiCanteenCount++;
+        if (t.amountPaise > largestSpend) {
+          largestSpend = t.amountPaise;
+          final catName = ledger.categoryById(t.categoryId)?.name ?? 'Expense';
+          largestMerchant = t.merchant.trim().isNotEmpty ? t.merchant.trim() : catName;
+        }
+
+        final combined = '${t.merchant} ${t.note}'.toLowerCase();
+        if (combined.contains('chai') ||
+            combined.contains('tea') ||
+            combined.contains('canteen') ||
+            combined.contains('coffee') ||
+            combined.contains('samosa') ||
+            combined.contains('maggi')) {
+          chaiCanteenCount++;
+        }
+      } else {
+        creditCount++;
+        totalCreditPaise += t.amountPaise;
       }
-      if (t.amountPaise > largestSpend) {
-        largestSpend = t.amountPaise;
-        largestMerchant = t.merchant;
-      }
-      catMap[t.categoryId] = (catMap[t.categoryId] ?? 0) + t.amountPaise;
     }
 
     final sortedCats = catMap.entries.toList()
@@ -75,142 +111,462 @@ class SummaryPdfExporter {
     for (final e in sortedCats) {
       final name = ledger.categoryById(e.key)?.name ?? e.key;
       final pct = totalSpent > 0 ? ((e.value / totalSpent) * 100).toStringAsFixed(1) : '0';
-      catRows.add([name, _formatRupees(e.value), '$pct %']);
+      catRows.add([name, _formatRupees(e.value), '$pct%']);
+    }
+
+    // Build the itemized transaction rows
+    final itemizedRows = <pw.TableRow>[
+      pw.TableRow(
+        repeat: true,
+        decoration: const pw.BoxDecoration(
+          color: PdfColors.grey200,
+          border: pw.Border(
+            top: pw.BorderSide(color: PdfColors.grey400, width: 0.5),
+            bottom: pw.BorderSide(color: PdfColors.grey400, width: 1.0),
+          ),
+        ),
+        children: [
+          _cell('#', isHeader: true, align: pw.TextAlign.center),
+          _cell('Date & Time', isHeader: true),
+          _cell('Reason / Merchant & Note', isHeader: true),
+          _cell('Category', isHeader: true),
+          _cell('Bucket', isHeader: true, align: pw.TextAlign.center),
+          _cell('Amount', isHeader: true, align: pw.TextAlign.right),
+        ],
+      ),
+    ];
+
+    for (var i = 0; i < cycleTxns.length; i++) {
+      final t = cycleTxns[i];
+      final isEven = (i % 2) == 0;
+      final rowBg = isEven ? PdfColors.white : PdfColor.fromHex('#F8F9FA');
+
+      final cat = ledger.categoryById(t.categoryId);
+      final catName = _cleanPdfText(cat?.name ?? 'General');
+      final title = _cleanPdfText(t.displayTitle(catName));
+
+      String? subtitle;
+      final recipient = t.displayRecipient;
+      if (recipient != null && recipient.toLowerCase() != title.toLowerCase()) {
+        subtitle = recipient;
+        if (t.note.trim().isNotEmpty && t.note.trim() != recipient) {
+          subtitle = '$recipient - ${t.note.trim()}';
+        }
+      } else if (t.note.trim().isNotEmpty && t.note.trim().toLowerCase() != title.toLowerCase()) {
+        subtitle = t.note.trim();
+      }
+      if (subtitle != null) {
+        subtitle = _cleanPdfText(subtitle);
+        if (subtitle.isEmpty) subtitle = null;
+      }
+
+      final isOuting = t.bucket == Bucket.outing;
+      String bucketLabel = 'Daily';
+      if (isOuting) {
+        Outing? outing;
+        for (final o in ledger.outings) {
+          if (o.id == t.outingId) {
+            outing = o;
+            break;
+          }
+        }
+        bucketLabel = outing != null ? 'Outing: ${_cleanPdfText(outing.title)}' : 'Outing';
+      }
+
+      final isCredit = t.direction == Direction.credit;
+      final dateStr = DateFormat('dd MMM').format(t.occurredAt);
+      final timeStr = DateFormat('hh:mm a').format(t.occurredAt);
+      final amountStr = isCredit ? '+ ${_formatRupees(t.amountPaise)}' : _formatRupees(t.amountPaise);
+
+      itemizedRows.add(
+        pw.TableRow(
+          decoration: pw.BoxDecoration(
+            color: rowBg,
+            border: const pw.Border(
+              bottom: pw.BorderSide(color: PdfColors.grey300, width: 0.5),
+            ),
+          ),
+          children: [
+            pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+              child: pw.Text(
+                '${i + 1}',
+                style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700),
+                textAlign: pw.TextAlign.center,
+              ),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    dateStr,
+                    style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey900),
+                  ),
+                  pw.Text(
+                    timeStr,
+                    style: const pw.TextStyle(fontSize: 7, color: PdfColors.grey600),
+                  ),
+                ],
+              ),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    title,
+                    style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey900),
+                  ),
+                  if (subtitle != null) ...[
+                    pw.SizedBox(height: 1),
+                    pw.Text(
+                      subtitle,
+                      style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+              child: pw.Text(
+                catName,
+                style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey800),
+              ),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+              child: pw.Container(
+                alignment: pw.Alignment.center,
+                padding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 1.5),
+                decoration: pw.BoxDecoration(
+                  color: isOuting ? PdfColor.fromHex('#F3E8FF') : PdfColor.fromHex('#F3F4F6'),
+                  borderRadius: const pw.BorderRadius.all(pw.Radius.circular(3)),
+                ),
+                child: pw.Text(
+                  bucketLabel,
+                  style: pw.TextStyle(
+                    fontSize: 7,
+                    fontWeight: pw.FontWeight.bold,
+                    color: isOuting ? PdfColor.fromHex('#6B21A8') : PdfColor.fromHex('#374151'),
+                  ),
+                  textAlign: pw.TextAlign.center,
+                ),
+              ),
+            ),
+            pw.Padding(
+              padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+              child: pw.Text(
+                amountStr,
+                style: pw.TextStyle(
+                  fontSize: 8.5,
+                  fontWeight: pw.FontWeight.bold,
+                  color: isCredit ? PdfColors.green800 : PdfColors.grey900,
+                ),
+                textAlign: pw.TextAlign.right,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (cycleTxns.isNotEmpty) {
+      itemizedRows.add(
+        pw.TableRow(
+          decoration: const pw.BoxDecoration(
+            color: PdfColors.grey200,
+            border: pw.Border(
+              top: pw.BorderSide(color: PdfColors.grey500, width: 1.0),
+            ),
+          ),
+          children: [
+            _cell('', align: pw.TextAlign.center),
+            _cell('TOTALS', isHeader: true),
+            _cell(
+              '${cycleTxns.length} spends ($debitCount expenses, $creditCount refunds)',
+              style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey800),
+            ),
+            _cell(''),
+            _cell('Net Spent', isHeader: true, align: pw.TextAlign.center),
+            _cell(
+              _formatRupees(totalSpent),
+              isHeader: true,
+              align: pw.TextAlign.right,
+            ),
+          ],
+        ),
+      );
     }
 
     pdf.addPage(
-      pw.Page(
+      pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(36),
-        build: (pw.Context context) {
-          return pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
-              // Header
-              pw.Row(
-                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        margin: const pw.EdgeInsets.symmetric(horizontal: 28, vertical: 32),
+        header: (pw.Context context) {
+          if (context.pageNumber == 1) {
+            return pw.Container(
+              margin: const pw.EdgeInsets.only(bottom: 12),
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Column(
+                  pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
-                      pw.Text(
-                        'POCKET LEDGER',
-                        style: pw.TextStyle(
-                          fontSize: 22,
-                          fontWeight: pw.FontWeight.bold,
-                          letterSpacing: 2,
-                        ),
+                      pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Text(
+                            'POCKET LEDGER',
+                            style: pw.TextStyle(
+                              fontSize: 20,
+                              fontWeight: pw.FontWeight.bold,
+                              letterSpacing: 2,
+                            ),
+                          ),
+                          pw.SizedBox(height: 2),
+                          pw.Text(
+                            'Monthly Cycle Financial Statement & Itemized Spends',
+                            style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700),
+                          ),
+                        ],
                       ),
-                      pw.SizedBox(height: 4),
-                      pw.Text(
-                        'Monthly Cycle Financial Summary',
-                        style: const pw.TextStyle(fontSize: 12, color: PdfColors.grey700),
+                      pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.end,
+                        children: [
+                          pw.Text('Cycle: $cycleRangeStr',
+                              style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: PdfColors.grey900)),
+                          pw.Text('Generated: $printedAtStr',
+                              style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey600)),
+                          pw.Text('${cycleTxns.length} transactions recorded',
+                              style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey600)),
+                        ],
                       ),
                     ],
                   ),
-                  pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.end,
-                    children: [
-                      pw.Text('Cycle: $cycleRangeStr', style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey800)),
-                      pw.Text('Generated: $printedAtStr', style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey600)),
-                    ],
-                  ),
+                  pw.SizedBox(height: 6),
+                  pw.Divider(thickness: 1.2, color: PdfColors.grey800),
                 ],
               ),
-              pw.SizedBox(height: 12),
-              pw.Divider(thickness: 1.5, color: PdfColors.grey800),
-              pw.SizedBox(height: 14),
+            );
+          }
 
-              // Overview Section
-              pw.Text('CYCLE OVERVIEW', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, letterSpacing: 1)),
-              pw.SizedBox(height: 8),
-
-              pw.Table(
-                border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
-                children: [
-                  _pdfTableRow('Monthly Base Stipend', _formatRupees(stipend)),
-                  if (fixedTotal > 0)
-                    _pdfTableRow('Fixed Deductions', '- ${_formatRupees(fixedTotal)}'),
-                  _pdfTableRow('Effective Usable Allowance', _formatRupees(effective), isBold: true),
-                  _pdfTableRow('Ordinary Daily Spends', _formatRupees(ordinary)),
-                  _pdfTableRow('Outings & Trips (Extra)', _formatRupees(extra)),
-                  _pdfTableRow('Total Money Spent', _formatRupees(totalSpent), isBold: true),
-                  _pdfTableRow(
-                    balance >= 0 ? 'Net Monthly Savings' : 'Net Overspent Deficit',
-                    '${balance >= 0 ? "+" : "-"} ${_formatRupees(balance.abs())}',
-                    isBold: true,
-                    highlightColor: balance >= 0 ? PdfColors.green50 : PdfColors.red50,
-                  ),
-                ],
-              ),
-
-              pw.SizedBox(height: 20),
-
-              // Category Breakdown Table
-              pw.Text('CATEGORY BREAKDOWN', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, letterSpacing: 1)),
-              pw.SizedBox(height: 8),
-
-              if (catRows.isEmpty)
-                pw.Text('No spending recorded for this cycle yet.', style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey600))
-              else
-                pw.TableHelper.fromTextArray(
-                  headers: ['Category', 'Amount Spent', '% of Total'],
-                  data: catRows,
-                  headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10),
-                  headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
-                  cellHeight: 22,
-                  cellAlignments: {
-                    0: pw.Alignment.centerLeft,
-                    1: pw.Alignment.centerRight,
-                    2: pw.Alignment.centerRight,
-                  },
+          return pw.Container(
+            margin: const pw.EdgeInsets.only(bottom: 10),
+            padding: const pw.EdgeInsets.only(bottom: 5),
+            decoration: const pw.BoxDecoration(
+              border: pw.Border(bottom: pw.BorderSide(color: PdfColors.grey300, width: 0.5)),
+            ),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text(
+                  'Pocket Ledger - Itemized Statement ($cycleRangeStr)',
+                  style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey700),
                 ),
-
-              pw.SizedBox(height: 20),
-
-              // Highlights
-              pw.Text('CAMPUS HIGHLIGHTS & HABITS', style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, letterSpacing: 1)),
-              pw.SizedBox(height: 8),
-              pw.Container(
-                padding: const pw.EdgeInsets.all(10),
-                decoration: pw.BoxDecoration(
-                  border: pw.Border.all(color: PdfColors.grey300),
-                  borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
-                  color: PdfColors.grey100,
+                pw.Text(
+                  'Page ${context.pageNumber} of ${context.pagesCount}',
+                  style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey700),
                 ),
-                child: pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Text('• Chai & Canteen Runs: $chaiCanteenCount times this cycle', style: const pw.TextStyle(fontSize: 10)),
-                    if (largestSpend > 0)
-                      pw.Text('• Largest Splurge: ${_formatRupees(largestSpend)} ($largestMerchant)', style: const pw.TextStyle(fontSize: 10)),
-                    pw.Text('• Days in Cycle: ${cycle.lengthDays} days total', style: const pw.TextStyle(fontSize: 10)),
-                  ],
-                ),
-              ),
-
-              pw.Spacer(),
-
-              // Footer
-              pw.Divider(thickness: 0.5, color: PdfColors.grey400),
-              pw.SizedBox(height: 4),
-              pw.Row(
-                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                children: [
-                  pw.Text('Pocket Ledger · Student Daily Budget & Allowance', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey600)),
-                  pw.Text('Confidential & Private to Device', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey600)),
-                ],
-              ),
-            ],
+              ],
+            ),
           );
         },
+        footer: (pw.Context context) {
+          return pw.Container(
+            margin: const pw.EdgeInsets.only(top: 10),
+            padding: const pw.EdgeInsets.only(top: 5),
+            decoration: const pw.BoxDecoration(
+              border: pw.Border(top: pw.BorderSide(color: PdfColors.grey300, width: 0.5)),
+            ),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text(
+                  'Pocket Ledger - Student Daily Budget & Expense Tracker - Confidential & Local to Device',
+                  style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey600),
+                ),
+                pw.Text(
+                  'Page ${context.pageNumber} of ${context.pagesCount}',
+                  style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey600),
+                ),
+              ],
+            ),
+          );
+        },
+        build: (pw.Context context) => [
+          // Executive Overview
+          pw.Text('EXECUTIVE SUMMARY',
+              style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, letterSpacing: 0.8)),
+          pw.SizedBox(height: 6),
+
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              // Left Box: Budget & Balance
+              pw.Expanded(
+                child: pw.Container(
+                  decoration: pw.BoxDecoration(
+                    border: pw.Border.all(color: PdfColors.grey300, width: 0.5),
+                    borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
+                  ),
+                  child: pw.Table(
+                    border: pw.TableBorder.all(color: PdfColors.grey200, width: 0.5),
+                    children: [
+                      _summaryTableRow('Base Stipend', _formatRupees(stipend)),
+                      if (fixedTotal > 0) _summaryTableRow('Fixed Deductions', '- ${_formatRupees(fixedTotal)}'),
+                      _summaryTableRow('Usable Allowance', _formatRupees(effective), isBold: true),
+                      _summaryTableRow('Total Spent', _formatRupees(totalSpent), isBold: true),
+                      _summaryTableRow(
+                        balance >= 0 ? 'Net Monthly Savings' : 'Net Overspend Deficit',
+                        '${balance >= 0 ? "+" : "-"} ${_formatRupees(balance.abs())}',
+                        isBold: true,
+                        highlightColor: balance >= 0 ? PdfColors.green50 : PdfColors.red50,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              pw.SizedBox(width: 12),
+              // Right Box: Habits & Breakdown
+              pw.Expanded(
+                child: pw.Container(
+                  decoration: pw.BoxDecoration(
+                    border: pw.Border.all(color: PdfColors.grey300, width: 0.5),
+                    borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
+                  ),
+                  child: pw.Table(
+                    border: pw.TableBorder.all(color: PdfColors.grey200, width: 0.5),
+                    children: [
+                      _summaryTableRow('Daily Allowance Spends', _formatRupees(ordinary)),
+                      _summaryTableRow('Outings & Trips (Extra)', _formatRupees(extra)),
+                      if (totalCreditPaise > 0)
+                        _summaryTableRow('Refunds / Inflow', '+ ${_formatRupees(totalCreditPaise)}'),
+                      _summaryTableRow('Chai & Canteen Visits', '$chaiCanteenCount runs'),
+                      if (largestSpend > 0)
+                        _summaryTableRow('Largest Splurge', '${_formatRupees(largestSpend)} ($largestMerchant)'),
+                      _summaryTableRow('Cycle Duration', '${cycle.lengthDays} days total'),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          pw.SizedBox(height: 14),
+
+          // Category Breakdown
+          pw.Text('CATEGORY BREAKDOWN',
+              style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, letterSpacing: 0.8)),
+          pw.SizedBox(height: 6),
+
+          if (catRows.isEmpty)
+            pw.Text('No category spending recorded for this cycle.',
+                style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey600))
+          else
+            pw.TableHelper.fromTextArray(
+              headers: ['Category', 'Amount Spent', '% of Total'],
+              data: catRows,
+              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8.5),
+              headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
+              cellHeight: 18,
+              cellAlignments: {
+                0: pw.Alignment.centerLeft,
+                1: pw.Alignment.centerRight,
+                2: pw.Alignment.centerRight,
+              },
+            ),
+
+          pw.SizedBox(height: 16),
+
+          // Itemized Transaction Section Header
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: pw.CrossAxisAlignment.end,
+            children: [
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    'ITEMIZED TRANSACTION HISTORY & REASONS',
+                    style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, letterSpacing: 0.8),
+                  ),
+                  pw.SizedBox(height: 1),
+                  pw.Text(
+                    'Complete itemized list of all reasons, merchants, and notes for money spent this cycle.',
+                    style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey600),
+                  ),
+                ],
+              ),
+              pw.Text(
+                '${cycleTxns.length} records',
+                style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.grey700),
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 6),
+
+          // Itemized Transaction Table
+          if (cycleTxns.isEmpty)
+            pw.Container(
+              padding: const pw.EdgeInsets.all(16),
+              alignment: pw.Alignment.center,
+              decoration: pw.BoxDecoration(
+                border: pw.Border.all(color: PdfColors.grey300),
+                borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
+                color: PdfColors.grey50,
+              ),
+              child: pw.Text(
+                'No transactions recorded for this billing cycle yet.',
+                style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey600),
+              ),
+            )
+          else
+            pw.Table(
+              border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
+              columnWidths: const {
+                0: pw.FixedColumnWidth(24),
+                1: pw.FixedColumnWidth(75),
+                2: pw.FlexColumnWidth(3.0),
+                3: pw.FlexColumnWidth(1.4),
+                4: pw.FixedColumnWidth(55),
+                5: pw.FixedColumnWidth(80),
+              },
+              children: itemizedRows,
+            ),
+        ],
       ),
     );
 
     return pdf;
   }
 
-  static pw.TableRow _pdfTableRow(
+  static pw.Widget _cell(
+    String text, {
+    bool isHeader = false,
+    pw.TextAlign align = pw.TextAlign.left,
+    pw.TextStyle? style,
+  }) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+      child: pw.Text(
+        text,
+        textAlign: align,
+        style: style ??
+            pw.TextStyle(
+              fontSize: isHeader ? 8.5 : 8,
+              fontWeight: isHeader ? pw.FontWeight.bold : pw.FontWeight.normal,
+              color: isHeader ? PdfColors.grey900 : PdfColors.grey800,
+            ),
+      ),
+    );
+  }
+
+  static pw.TableRow _summaryTableRow(
     String label,
     String value, {
     bool isBold = false,
@@ -220,18 +576,18 @@ class SummaryPdfExporter {
       decoration: highlightColor != null ? pw.BoxDecoration(color: highlightColor) : null,
       children: [
         pw.Padding(
-          padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
           child: pw.Text(
             label,
-            style: pw.TextStyle(fontSize: 10, fontWeight: isBold ? pw.FontWeight.bold : pw.FontWeight.normal),
+            style: pw.TextStyle(fontSize: 8.5, fontWeight: isBold ? pw.FontWeight.bold : pw.FontWeight.normal),
           ),
         ),
         pw.Padding(
-          padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
           child: pw.Text(
             value,
             textAlign: pw.TextAlign.right,
-            style: pw.TextStyle(fontSize: 10, fontWeight: isBold ? pw.FontWeight.bold : pw.FontWeight.normal),
+            style: pw.TextStyle(fontSize: 8.5, fontWeight: isBold ? pw.FontWeight.bold : pw.FontWeight.normal),
           ),
         ),
       ],
@@ -244,7 +600,7 @@ class SummaryPdfExporter {
     final pdf = await buildPdf(ledger);
     final today = LocalDate.today();
     final cycle = PayCycle.containing(today, ledger.settings.cycleStartDay);
-    final filename = 'Pocket_Summary_${cycle.start.ymd}.pdf';
+    final filename = 'Pocket_Statement_${cycle.start.ymd}.pdf';
 
     final candidateDirs = <Directory>[];
     try {
@@ -281,4 +637,3 @@ class SummaryPdfExporter {
     return fallbackFile;
   }
 }
-
