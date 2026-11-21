@@ -1263,16 +1263,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _exportSummaryPdf(BuildContext context, Ledger ledger) async {
     try {
-      final file = await SummaryPdfExporter.saveSummaryPdf(ledger);
+      final result = await SummaryPdfExporter.saveSummaryPdf(ledger);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Summary PDF downloaded: ${file.path}'),
+            content: Text('Statement saved (${result.filename})'),
             action: SnackBarAction(
-              label: 'Copy Path',
-              onPressed: () => Clipboard.setData(ClipboardData(text: file.path)),
+              label: 'Open',
+              onPressed: () => SummaryPdfExporter.openPdf(result),
             ),
-            duration: const Duration(seconds: 4),
+            duration: const Duration(seconds: 6),
           ),
         );
       }

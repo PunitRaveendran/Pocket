@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
@@ -7,6 +9,22 @@ import 'package:pdf/widgets.dart' as pw;
 import '../core/dates.dart';
 import '../data/models.dart';
 import '../state/ledger.dart';
+
+class PdfExportResult {
+  const PdfExportResult({
+    required this.file,
+    this.uri,
+    required this.displayPath,
+    required this.filename,
+    this.isPublicDownload = false,
+  });
+
+  final File file;
+  final String? uri;
+  final String displayPath;
+  final String filename;
+  final bool isPublicDownload;
+}
 
 class SummaryPdfExporter {
   const SummaryPdfExporter._();
@@ -594,19 +612,41 @@ class SummaryPdfExporter {
     );
   }
 
-  /// Generates the PDF and saves it to the Downloads or Documents directory.
-  /// Returns the saved File.
-  static Future<File> saveSummaryPdf(Ledger ledger) async {
-    final pdf = await buildPdf(ledger);
+  /// Generates the PDF and saves it directly to the user's Downloads directory.
+  /// On Android, uses MediaStore so the file immediately appears in My Files & Downloads app.
+  /// Returns [PdfExportResult] containing the file handle, content URI, and display name.
+  static Future<PdfExportResult> saveSummaryPdf(Ledger ledger, {PayCycle? targetCycle}) async {
+    final pdf = await buildPdf(ledger, targetCycle: targetCycle);
     final today = LocalDate.today();
-    final cycle = PayCycle.containing(today, ledger.settings.cycleStartDay);
+    final cycle = targetCycle ?? PayCycle.containing(today, ledger.settings.cycleStartDay);
     final filename = 'Pocket_Statement_${cycle.start.ymd}.pdf';
+    final bytes = await pdf.save();
+
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        const channel = MethodChannel('app.pocket.pocket/pdf_export');
+        final res = await channel.invokeMapMethod<String, dynamic>('savePdfToDownloads', {
+          'bytes': bytes,
+          'filename': filename,
+        });
+        if (res != null) {
+          final path = res['path'] as String? ?? '/storage/emulated/0/Download/$filename';
+          final uri = res['uri'] as String?;
+          return PdfExportResult(
+            file: File(path),
+            uri: uri,
+            displayPath: 'Downloads/$filename',
+            filename: filename,
+            isPublicDownload: true,
+          );
+        }
+      } catch (_) {
+        // Fall back to local file storage if platform channel is unavailable
+      }
+    }
 
     final candidateDirs = <Directory>[];
     try {
-      if (Platform.isAndroid) {
-        candidateDirs.add(Directory('/storage/emulated/0/Download'));
-      }
       final downloads = await getDownloadsDirectory();
       if (downloads != null) candidateDirs.add(downloads);
     } catch (_) {}
@@ -616,8 +656,6 @@ class SummaryPdfExporter {
       candidateDirs.add(docs);
     } catch (_) {}
 
-    final bytes = await pdf.save();
-
     for (final dir in candidateDirs) {
       try {
         if (!await dir.exists()) {
@@ -625,15 +663,56 @@ class SummaryPdfExporter {
         }
         final file = File('${dir.path}/$filename');
         await file.writeAsBytes(bytes);
-        return file;
+        return PdfExportResult(
+          file: file,
+          displayPath: file.path,
+          filename: filename,
+          isPublicDownload: false,
+        );
       } catch (_) {
         // Fall back to next directory if scoped storage prohibits writing
       }
     }
 
-    final docs = await getApplicationDocumentsDirectory();
-    final fallbackFile = File('${docs.path}/$filename');
+    Directory fallbackDir;
+    try {
+      fallbackDir = await getApplicationDocumentsDirectory();
+    } catch (_) {
+      fallbackDir = Directory.systemTemp;
+    }
+    final fallbackFile = File('${fallbackDir.path}/$filename');
     await fallbackFile.writeAsBytes(bytes);
-    return fallbackFile;
+    return PdfExportResult(
+      file: fallbackFile,
+      displayPath: fallbackFile.path,
+      filename: filename,
+      isPublicDownload: false,
+    );
+  }
+
+  /// Opens the exported PDF in an external viewer app (e.g. Adobe Scan, Drive, Samsung Notes).
+  static Future<void> openPdf(PdfExportResult result) async {
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        const channel = MethodChannel('app.pocket.pocket/pdf_export');
+        await channel.invokeMethod('openPdf', {
+          'uri': result.uri,
+          'path': result.file.path,
+        });
+      } catch (_) {}
+    }
+  }
+
+  /// Shares the exported PDF via system share sheet (e.g. WhatsApp, Email, Drive).
+  static Future<void> sharePdf(PdfExportResult result) async {
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        const channel = MethodChannel('app.pocket.pocket/pdf_export');
+        await channel.invokeMethod('sharePdf', {
+          'uri': result.uri,
+          'path': result.file.path,
+        });
+      } catch (_) {}
+    }
   }
 }

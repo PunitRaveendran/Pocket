@@ -1,18 +1,25 @@
 package app.pocket.pocket
 
 import android.Manifest
+import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Telephony
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -22,6 +29,7 @@ import javax.crypto.spec.GCMParameterSpec
 class MainActivity : FlutterFragmentActivity() {
     private val KEYSTORE_CHANNEL = "app.pocket.pocket/keystore"
     private val SMS_CHANNEL = "app.pocket.pocket/sms"
+    private val PDF_CHANNEL = "app.pocket.pocket/pdf_export"
     private val KEY_ALIAS = "pocket_credentials_key"
     private val ANDROID_KEYSTORE = "AndroidKeyStore"
     private val TRANSFORMATION = "AES/GCM/NoPadding"
@@ -96,6 +104,130 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // PDF Export & Open Channel
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PDF_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "savePdfToDownloads" -> {
+                    try {
+                        val bytes = call.argument<ByteArray>("bytes")
+                        val filename = call.argument<String>("filename") ?: "Pocket_Statement.pdf"
+                        if (bytes == null || bytes.isEmpty()) {
+                            result.error("INVALID_BYTES", "Bytes cannot be empty", null)
+                            return@setMethodCallHandler
+                        }
+                        val map = savePdfToDownloads(bytes, filename)
+                        result.success(map)
+                    } catch (e: Exception) {
+                        result.error("SAVE_PDF_ERROR", e.message, null)
+                    }
+                }
+                "openPdf" -> {
+                    try {
+                        val uriStr = call.argument<String>("uri")
+                        val path = call.argument<String>("path")
+                        openPdfIntent(uriStr, path)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("OPEN_PDF_ERROR", e.message, null)
+                    }
+                }
+                "sharePdf" -> {
+                    try {
+                        val uriStr = call.argument<String>("uri")
+                        val path = call.argument<String>("path")
+                        sharePdfIntent(uriStr, path)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("SHARE_PDF_ERROR", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun savePdfToDownloads(bytes: ByteArray, filename: String): Map<String, Any> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = contentResolver
+            val contentValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues)
+                ?: throw Exception("Failed to insert MediaStore record")
+
+            resolver.openOutputStream(uri)?.use { os ->
+                os.write(bytes)
+                os.flush()
+            } ?: throw Exception("Failed to open output stream")
+
+            contentValues.clear()
+            contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, contentValues, null, null)
+
+            val publicPath = "/storage/emulated/0/Download/$filename"
+            return mapOf(
+                "uri" to uri.toString(),
+                "path" to publicPath,
+                "filename" to filename
+            )
+        } else {
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!dir.exists()) dir.mkdirs()
+            val file = File(dir, filename)
+            file.writeBytes(bytes)
+            android.media.MediaScannerConnection.scanFile(this, arrayOf(file.absolutePath), arrayOf("application/pdf"), null)
+            val uri = FileProvider.getUriForFile(this, "${applicationContext.packageName}.provider", file)
+            return mapOf(
+                "uri" to uri.toString(),
+                "path" to file.absolutePath,
+                "filename" to filename
+            )
+        }
+    }
+
+    private fun getPdfUri(uriStr: String?, path: String?): Uri {
+        if (!uriStr.isNullOrEmpty() && uriStr.startsWith("content://")) {
+            return Uri.parse(uriStr)
+        }
+        if (!path.isNullOrEmpty()) {
+            val file = File(path)
+            if (file.exists()) {
+                return try {
+                    FileProvider.getUriForFile(this, "${applicationContext.packageName}.provider", file)
+                } catch (e: Exception) {
+                    Uri.fromFile(file)
+                }
+            }
+        }
+        throw Exception("No valid PDF URI or file path available")
+    }
+
+    private fun openPdfIntent(uriStr: String?, path: String?) {
+        val uri = getPdfUri(uriStr, path)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/pdf")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val chooser = Intent.createChooser(intent, "Open Statement")
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(chooser)
+    }
+
+    private fun sharePdfIntent(uriStr: String?, path: String?) {
+        val uri = getPdfUri(uriStr, path)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, "Share Statement")
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(chooser)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

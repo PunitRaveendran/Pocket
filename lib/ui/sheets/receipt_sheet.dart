@@ -260,16 +260,16 @@ class MonthEndReceiptSheet extends StatelessWidget {
                     label: Text('Download PDF', style: TypeScale.body(t.accent).copyWith(fontWeight: FontWeight.w600)),
                     onPressed: () async {
                       try {
-                        final file = await SummaryPdfExporter.saveSummaryPdf(ledger);
+                        final result = await SummaryPdfExporter.saveSummaryPdf(ledger);
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Saved to: ${file.path}'),
+                              content: Text('Statement saved (${result.filename})'),
                               action: SnackBarAction(
-                                label: 'Copy Path',
-                                onPressed: () => Clipboard.setData(ClipboardData(text: file.path)),
+                                label: 'Open',
+                                onPressed: () => SummaryPdfExporter.openPdf(result),
                               ),
-                              duration: const Duration(seconds: 4),
+                              duration: const Duration(seconds: 6),
                             ),
                           );
                         }

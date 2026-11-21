@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
@@ -144,16 +143,16 @@ class _InsightsScreenState extends ConsumerState<InsightsScreen> with AutomaticK
                 label: Text('Download PDF', style: TypeScale.caption(t.accent).copyWith(fontWeight: FontWeight.w600)),
                 onPressed: () async {
                   try {
-                    final file = await SummaryPdfExporter.saveSummaryPdf(ledger);
+                    final result = await SummaryPdfExporter.saveSummaryPdf(ledger);
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
-                          content: Text('Summary saved to ${file.path}'),
+                          content: Text('Statement saved (${result.filename})'),
                           action: SnackBarAction(
-                            label: 'Copy Path',
-                            onPressed: () => Clipboard.setData(ClipboardData(text: file.path)),
+                            label: 'Open',
+                            onPressed: () => SummaryPdfExporter.openPdf(result),
                           ),
-                          duration: const Duration(seconds: 4),
+                          duration: const Duration(seconds: 6),
                         ),
                       );
                     }

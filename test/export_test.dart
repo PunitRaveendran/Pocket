@@ -5,6 +5,8 @@ import 'package:pocket/core/pdf_export.dart';
 import 'package:pocket/data/models.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('CSV export generates correct headers and escapes commas', () {
     final ledger = Ledger(
       settings: const Settings(
@@ -127,6 +129,10 @@ void main() {
     final bytes = await doc.save();
     expect(bytes.isNotEmpty, isTrue);
     expect(doc.document.pdfPageList.pages.isNotEmpty, isTrue);
+
+    final result = await SummaryPdfExporter.saveSummaryPdf(ledger);
+    expect(result.filename.startsWith('Pocket_Statement_'), isTrue);
+    expect(await result.file.exists(), isTrue);
   });
 }
 
