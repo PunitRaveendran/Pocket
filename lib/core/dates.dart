@@ -79,6 +79,17 @@ class PayCycle {
 
   int dayIndex(LocalDate d) => d.dateTime.difference(start.dateTime).inDays;
 
+  PayCycle previous(int startDay) => PayCycle.containing(start.addDays(-1), startDay);
+
+  PayCycle next(int startDay) => PayCycle.containing(endInclusive.addDays(1), startDay);
+
+  @override
+  bool operator ==(Object other) =>
+      other is PayCycle && other.start == start && other.endInclusive == endInclusive;
+
+  @override
+  int get hashCode => Object.hash(start, endInclusive);
+
   /// Cycle from [startDay] (1–31) containing [day].
   /// Dynamically clamps to the maximum days of the relevant month.
   static PayCycle containing(LocalDate day, int startDay) {

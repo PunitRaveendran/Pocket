@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/dates.dart';
+import '../../core/export.dart';
 import '../../core/money.dart';
 import '../../core/pdf_export.dart';
 import '../../data/models.dart';
@@ -11,6 +13,7 @@ import '../../l10n/copy.dart';
 import '../../state/ledger.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
+import '../sheets/export_picker_sheet.dart';
 import '../widgets/category_icon.dart';
 import '../widgets/chips.dart';
 import '../widgets/hairline.dart';
@@ -28,6 +31,7 @@ class InsightsScreen extends ConsumerStatefulWidget {
 
 class _InsightsScreenState extends ConsumerState<InsightsScreen> with AutomaticKeepAliveClientMixin {
   GraphMode _selectedGraph = GraphMode.daily;
+  PayCycle? _selectedCycle;
 
   @override
   bool get wantKeepAlive => true;
@@ -43,7 +47,10 @@ class _InsightsScreenState extends ConsumerState<InsightsScreen> with AutomaticK
       error: (e, _) => Center(child: Text('$e')),
       data: (ledger) {
         final today = LocalDate.today();
-        final cycle = PayCycle.containing(today, ledger.settings.cycleStartDay);
+        final startDay = ledger.settings.cycleStartDay;
+        final currentCycle = PayCycle.containing(today, startDay);
+        final cycle = _selectedCycle ?? currentCycle;
+        final isCurrentCycle = cycle == currentCycle;
         final hide = ledger.settings.hideAmounts;
         final ordinary = ordinaryThisCycle(ledger, cycle);
         final extra = extraThisCycle(ledger, cycle);
@@ -52,8 +59,10 @@ class _InsightsScreenState extends ConsumerState<InsightsScreen> with AutomaticK
         final rolloverPaise = hasCycleOverride ? 0 : rolloverSavingsFromPreviousCycle(ledger, cycle);
         final engine = const BudgetEngine();
 
-        final daysElapsed = (today.dateTime.difference(cycle.start.dateTime).inDays + 1).clamp(1, cycle.lengthDays);
-        final daysRemaining = (cycle.lengthDays - daysElapsed).clamp(0, cycle.lengthDays);
+        final daysElapsed = isCurrentCycle
+            ? (today.dateTime.difference(cycle.start.dateTime).inDays + 1).clamp(1, cycle.lengthDays)
+            : cycle.lengthDays;
+        final daysRemaining = isCurrentCycle ? (cycle.lengthDays - daysElapsed).clamp(0, cycle.lengthDays) : 0;
 
         // Single-pass aggregation of daily net spends
         final dailyNetMap = <LocalDate, int>{};
@@ -63,10 +72,11 @@ class _InsightsScreenState extends ConsumerState<InsightsScreen> with AutomaticK
           }
         }
 
-        // Last 7 days data
+        // Last 7 days data (anchored to today for active cycle, or cycle end for past cycles)
+        final barAnchor = isCurrentCycle ? today : cycle.endInclusive;
         final days = <_DayBar>[];
         for (var i = 6; i >= 0; i--) {
-          final d = today.addDays(-i);
+          final d = barAnchor.addDays(-i);
           final netSpent = dailyNetMap[d] ?? 0;
           final allow = engine.allowanceFor(
             stipendPaise: stipend,
@@ -130,46 +140,160 @@ class _InsightsScreenState extends ConsumerState<InsightsScreen> with AutomaticK
         final remainingInPocket = stipend - totalSpentCycle;
 
         final content = <Widget>[
+          // Month / Cycle Switcher Bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            decoration: BoxDecoration(
+              color: t.card,
+              borderRadius: BorderRadius.circular(Space.controlRadius),
+              border: Border.all(color: t.rule),
+            ),
+            child: Row(
+              children: [
+                IconButton(
+                  icon: Icon(Icons.chevron_left_rounded, color: t.ink),
+                  tooltip: 'Previous month',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _selectedCycle = cycle.previous(startDay));
+                  },
+                ),
+                Expanded(
+                  child: InkWell(
+                    onTap: () async {
+                      HapticFeedback.selectionClick();
+                      final picked = await showCyclePickerSheet(
+                        context,
+                        ledger: ledger,
+                        selectedCycle: cycle,
+                      );
+                      if (picked != null && mounted) {
+                        setState(() => _selectedCycle = picked);
+                      }
+                    },
+                    borderRadius: BorderRadius.circular(Space.controlRadius),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.calendar_month_outlined, size: 15, color: t.accent),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              formatCycleTitle(cycle, cycleStartDay: startDay),
+                              style: TypeScale.body(t.ink).copyWith(fontWeight: FontWeight.w700),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (!isCurrentCycle) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: t.paper,
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: t.rule),
+                              ),
+                              child: Text(
+                                'Past',
+                                style: TypeScale.caption(t.inkSoft).copyWith(fontSize: 10),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(width: 2),
+                          Icon(Icons.arrow_drop_down, size: 18, color: t.inkSoft),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(
+                    Icons.chevron_right_rounded,
+                    color: isCurrentCycle ? t.inkSoft.withValues(alpha: 0.35) : t.ink,
+                  ),
+                  tooltip: 'Next month',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                  onPressed: isCurrentCycle
+                      ? null
+                      : () {
+                          HapticFeedback.selectionClick();
+                          final next = cycle.next(startDay);
+                          setState(() => _selectedCycle = next == currentCycle ? null : next);
+                        },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: Space.x4),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('This cycle', style: TypeScale.title(t.ink)),
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  minimumSize: Size.zero,
+              Expanded(
+                child: Text(
+                  isCurrentCycle ? 'This cycle' : formatCycleTitle(cycle, cycleStartDay: startDay),
+                  style: TypeScale.title(t.ink),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                icon: Icon(Icons.picture_as_pdf_outlined, size: 16, color: t.accent),
-                label: Text('Download PDF', style: TypeScale.caption(t.accent).copyWith(fontWeight: FontWeight.w600)),
-                onPressed: () async {
-                  try {
-                    final result = await SummaryPdfExporter.saveSummaryPdf(ledger);
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('Statement saved (${result.filename})'),
-                          action: SnackBarAction(
-                            label: 'Open',
-                            onPressed: () => SummaryPdfExporter.openPdf(result),
-                          ),
-                          duration: const Duration(seconds: 6),
-                        ),
-                      );
-                    }
-                  } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Failed to download PDF: $e')),
-                      );
-                    }
-                  }
-                },
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      minimumSize: Size.zero,
+                    ),
+                    icon: Icon(Icons.picture_as_pdf_outlined, size: 16, color: t.accent),
+                    label: Text('PDF', style: TypeScale.caption(t.accent).copyWith(fontWeight: FontWeight.w700)),
+                    onPressed: () async {
+                      try {
+                        final result = await SummaryPdfExporter.saveSummaryPdf(ledger, targetCycle: cycle);
+                        if (context.mounted) showExportSavedSnackBar(context, result);
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Failed to download PDF: $e')),
+                          );
+                        }
+                      }
+                    },
+                  ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      minimumSize: Size.zero,
+                    ),
+                    icon: Icon(Icons.table_chart_outlined, size: 15, color: t.inkSoft),
+                    label: Text('Excel', style: TypeScale.caption(t.inkSoft).copyWith(fontWeight: FontWeight.w600)),
+                    onPressed: () async {
+                      try {
+                        final result = await LedgerExport.saveCycleCsv(ledger, cycle);
+                        if (context.mounted) showExportSavedSnackBar(context, result);
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Failed to download Excel CSV: $e')),
+                          );
+                        }
+                      }
+                    },
+                  ),
+                ],
               ),
             ],
           ),
           const SizedBox(height: Space.x2),
           Text(
-            'Day $daysElapsed of ${cycle.lengthDays} · $daysRemaining ${daysRemaining == 1 ? 'day' : 'days'} left',
+            isCurrentCycle
+                ? 'Day $daysElapsed of ${cycle.lengthDays} · $daysRemaining ${daysRemaining == 1 ? 'day' : 'days'} left'
+                : 'Completed cycle · ${formatCycleRange(cycle)} (${cycle.lengthDays} days)',
             style: TypeScale.caption(t.inkSoft),
           ),
           if (rolloverPaise > 0) ...[
@@ -270,6 +394,7 @@ class _InsightsScreenState extends ConsumerState<InsightsScreen> with AutomaticK
             hide: hide,
             daysElapsed: daysElapsed,
             totalDays: cycle.lengthDays,
+            isCurrentCycle: isCurrentCycle,
             stipend: stipend,
             ordinary: ordinary,
             idealPace: idealPacePaise,
@@ -316,6 +441,7 @@ class _InsightsScreenState extends ConsumerState<InsightsScreen> with AutomaticK
     required bool hide,
     required int daysElapsed,
     required int totalDays,
+    required bool isCurrentCycle,
     required int stipend,
     required int ordinary,
     required int idealPace,
@@ -517,7 +643,10 @@ class _InsightsScreenState extends ConsumerState<InsightsScreen> with AutomaticK
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text('Day 1', style: TypeScale.caption(t.inkSoft).copyWith(fontSize: 10)),
-                  Text('Day $daysElapsed (Today)', style: TypeScale.caption(t.accent).copyWith(fontSize: 10, fontWeight: FontWeight.w700)),
+                  Text(
+                    isCurrentCycle ? 'Day $daysElapsed (Today)' : 'Day $daysElapsed (Completed)',
+                    style: TypeScale.caption(t.accent).copyWith(fontSize: 10, fontWeight: FontWeight.w700),
+                  ),
                   Text('Day $totalDays', style: TypeScale.caption(t.inkSoft).copyWith(fontSize: 10)),
                 ],
               ),

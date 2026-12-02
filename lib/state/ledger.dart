@@ -987,3 +987,30 @@ int outingsPiggyBank(Ledger ledger, PayCycle cycle, LocalDate today) {
   }
   return savings;
 }
+
+/// Returns all pay cycles from the current cycle backwards to the earliest recorded
+/// transaction or outing (always including at least current and previous cycles).
+List<PayCycle> availableCycles(Ledger ledger, {LocalDate? anchorToday}) {
+  final today = anchorToday ?? LocalDate.today();
+  final startDay = ledger.settings.cycleStartDay;
+  final current = PayCycle.containing(today, startDay);
+  final previous = current.previous(startDay);
+
+  var earliest = previous.start;
+  for (final t in ledger.transactions) {
+    if (t.localDate.isBefore(earliest)) earliest = t.localDate;
+  }
+  for (final o in ledger.outings) {
+    if (o.localDate.isBefore(earliest)) earliest = o.localDate;
+  }
+
+  final earliestCycle = PayCycle.containing(earliest, startDay);
+  final cycles = <PayCycle>[];
+  var cursor = current;
+  for (var i = 0; i < 36; i++) {
+    cycles.add(cursor);
+    if (!cursor.start.isAfter(earliestCycle.start)) break;
+    cursor = cursor.previous(startDay);
+  }
+  return cycles;
+}

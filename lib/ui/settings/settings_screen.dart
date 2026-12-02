@@ -8,9 +8,9 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/backup.dart';
 import '../../core/biometrics.dart';
+import '../../core/dates.dart';
 import '../../core/export.dart';
 import '../../core/money.dart';
-import '../../core/pdf_export.dart';
 import '../../core/slice_email_parser.dart';
 import '../../data/models.dart';
 import '../../l10n/copy.dart';
@@ -19,6 +19,7 @@ import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../sheets/adjust_balance_sheet.dart';
 import '../insights/insights_screen.dart';
+import '../sheets/export_picker_sheet.dart';
 import '../sheets/receipt_sheet.dart';
 import '../widgets/amount_pad.dart';
 import '../widgets/app_password_guide_sheet.dart';
@@ -734,15 +735,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ListTile(
                   contentPadding: const EdgeInsets.only(left: Space.margin + 32, right: Space.margin),
                   leading: Icon(Icons.table_chart_outlined, size: 18, color: t.inkSoft),
-                  title: Text('Export to CSV', style: TypeScale.body(t.ink)),
-                  subtitle: Text('For Excel and Google Sheets', style: TypeScale.caption(t.inkSoft)),
+                  title: Text('Export to Excel (CSV)', style: TypeScale.body(t.ink)),
+                  subtitle: Text('Save spreadsheet or copy for Excel/Sheets', style: TypeScale.caption(t.inkSoft)),
                   onTap: () => _exportCsv(context, ledger),
                 ),
                 ListTile(
                   contentPadding: const EdgeInsets.only(left: Space.margin + 32, right: Space.margin),
                   leading: Icon(Icons.picture_as_pdf_outlined, size: 18, color: t.accent),
                   title: Text('Export Summary PDF', style: TypeScale.body(t.ink)),
-                  subtitle: Text('Download monthly financial summary', style: TypeScale.caption(t.inkSoft)),
+                  subtitle: Text('Choose any month & download PDF or Excel', style: TypeScale.caption(t.inkSoft)),
                   onTap: () => _exportSummaryPdf(context, ledger),
                 ),
                 ListTile(
@@ -1262,27 +1263,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _exportSummaryPdf(BuildContext context, Ledger ledger) async {
-    try {
-      final result = await SummaryPdfExporter.saveSummaryPdf(ledger);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Statement saved (${result.filename})'),
-            action: SnackBarAction(
-              label: 'Open',
-              onPressed: () => SummaryPdfExporter.openPdf(result),
-            ),
-            duration: const Duration(seconds: 6),
-          ),
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to download PDF: $e')),
-        );
-      }
-    }
+    await showCycleExportSheet(context, ledger: ledger);
   }
 
   Future<void> _exportCsv(BuildContext context, Ledger ledger) async {
@@ -1292,18 +1273,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Export to CSV', style: TypeScale.heading(t.ink)),
+        title: Text('Export All to Excel (CSV)', style: TypeScale.heading(t.ink)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '${ledger.transactions.length} transactions ready for export.',
+              '${ledger.transactions.length} transactions ready across all months.',
               style: TypeScale.body(t.ink),
             ),
             const SizedBox(height: Space.x2),
             Text(
-              'CSV content is not encrypted. You can copy it to your clipboard to paste into Google Sheets or Excel.',
+              'Save directly as a .csv file to Downloads to open in Excel / Google Sheets, or copy to clipboard.',
               style: TypeScale.caption(t.inkSoft),
             ),
             const SizedBox(height: Space.x4),
@@ -1337,7 +1318,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SnackBar(content: Text('CSV copied to clipboard')),
               );
             },
-            child: Text('Copy to Clipboard', style: TypeScale.body(t.accent)),
+            child: Text('Copy', style: TypeScale.body(t.ink)),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              showCycleExportSheet(context, ledger: ledger);
+            },
+            child: Text('By Month...', style: TypeScale.body(t.ink)),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: t.accent),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              try {
+                final todayStr = LocalDate.today().ymd;
+                final result = await LedgerExport.saveCsvFile(
+                  csv,
+                  filename: 'Pocket_All_Transactions_$todayStr.csv',
+                );
+                if (context.mounted) showExportSavedSnackBar(context, result);
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Failed to save CSV: $e')),
+                  );
+                }
+              }
+            },
+            child: Text('Save .csv', style: TypeScale.body(Colors.white)),
           ),
         ],
       ),

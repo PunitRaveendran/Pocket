@@ -105,7 +105,7 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
-        // PDF Export & Open Channel
+        // File Export & Open Channel (PDF & CSV/Excel)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PDF_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "savePdfToDownloads" -> {
@@ -116,30 +116,69 @@ class MainActivity : FlutterFragmentActivity() {
                             result.error("INVALID_BYTES", "Bytes cannot be empty", null)
                             return@setMethodCallHandler
                         }
-                        val map = savePdfToDownloads(bytes, filename)
+                        val map = saveFileToDownloads(bytes, filename, "application/pdf")
                         result.success(map)
                     } catch (e: Exception) {
                         result.error("SAVE_PDF_ERROR", e.message, null)
+                    }
+                }
+                "saveFileToDownloads" -> {
+                    try {
+                        val bytes = call.argument<ByteArray>("bytes")
+                        val filename = call.argument<String>("filename") ?: "Pocket_Export.csv"
+                        val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                        if (bytes == null || bytes.isEmpty()) {
+                            result.error("INVALID_BYTES", "Bytes cannot be empty", null)
+                            return@setMethodCallHandler
+                        }
+                        val map = saveFileToDownloads(bytes, filename, mimeType)
+                        result.success(map)
+                    } catch (e: Exception) {
+                        result.error("SAVE_FILE_ERROR", e.message, null)
                     }
                 }
                 "openPdf" -> {
                     try {
                         val uriStr = call.argument<String>("uri")
                         val path = call.argument<String>("path")
-                        openPdfIntent(uriStr, path)
+                        openFileIntent(uriStr, path, "application/pdf", "Open Statement")
                         result.success(true)
                     } catch (e: Exception) {
                         result.error("OPEN_PDF_ERROR", e.message, null)
+                    }
+                }
+                "openFile" -> {
+                    try {
+                        val uriStr = call.argument<String>("uri")
+                        val path = call.argument<String>("path")
+                        val mimeType = call.argument<String>("mimeType") ?: "application/pdf"
+                        val title = call.argument<String>("title") ?: "Open File"
+                        openFileIntent(uriStr, path, mimeType, title)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("OPEN_FILE_ERROR", e.message, null)
                     }
                 }
                 "sharePdf" -> {
                     try {
                         val uriStr = call.argument<String>("uri")
                         val path = call.argument<String>("path")
-                        sharePdfIntent(uriStr, path)
+                        shareFileIntent(uriStr, path, "application/pdf", "Share Statement")
                         result.success(true)
                     } catch (e: Exception) {
                         result.error("SHARE_PDF_ERROR", e.message, null)
+                    }
+                }
+                "shareFile" -> {
+                    try {
+                        val uriStr = call.argument<String>("uri")
+                        val path = call.argument<String>("path")
+                        val mimeType = call.argument<String>("mimeType") ?: "application/pdf"
+                        val title = call.argument<String>("title") ?: "Share File"
+                        shareFileIntent(uriStr, path, mimeType, title)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("SHARE_FILE_ERROR", e.message, null)
                     }
                 }
                 else -> result.notImplemented()
@@ -147,12 +186,12 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private fun savePdfToDownloads(bytes: ByteArray, filename: String): Map<String, Any> {
+    private fun saveFileToDownloads(bytes: ByteArray, filename: String, mimeType: String): Map<String, Any> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = contentResolver
             val contentValues = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
-                put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
@@ -179,7 +218,7 @@ class MainActivity : FlutterFragmentActivity() {
             if (!dir.exists()) dir.mkdirs()
             val file = File(dir, filename)
             file.writeBytes(bytes)
-            android.media.MediaScannerConnection.scanFile(this, arrayOf(file.absolutePath), arrayOf("application/pdf"), null)
+            android.media.MediaScannerConnection.scanFile(this, arrayOf(file.absolutePath), arrayOf(mimeType), null)
             val uri = FileProvider.getUriForFile(this, "${applicationContext.packageName}.provider", file)
             return mapOf(
                 "uri" to uri.toString(),
@@ -189,7 +228,7 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private fun getPdfUri(uriStr: String?, path: String?): Uri {
+    private fun getFileUri(uriStr: String?, path: String?): Uri {
         if (!uriStr.isNullOrEmpty() && uriStr.startsWith("content://")) {
             return Uri.parse(uriStr)
         }
@@ -203,29 +242,29 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
         }
-        throw Exception("No valid PDF URI or file path available")
+        throw Exception("No valid file URI or file path available")
     }
 
-    private fun openPdfIntent(uriStr: String?, path: String?) {
-        val uri = getPdfUri(uriStr, path)
+    private fun openFileIntent(uriStr: String?, path: String?, mimeType: String, title: String) {
+        val uri = getFileUri(uriStr, path)
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/pdf")
+            setDataAndType(uri, mimeType)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        val chooser = Intent.createChooser(intent, "Open Statement")
+        val chooser = Intent.createChooser(intent, title)
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(chooser)
     }
 
-    private fun sharePdfIntent(uriStr: String?, path: String?) {
-        val uri = getPdfUri(uriStr, path)
+    private fun shareFileIntent(uriStr: String?, path: String?, mimeType: String, title: String) {
+        val uri = getFileUri(uriStr, path)
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
+            type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val chooser = Intent.createChooser(intent, "Share Statement")
+        val chooser = Intent.createChooser(intent, title)
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(chooser)
     }

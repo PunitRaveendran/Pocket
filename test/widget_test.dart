@@ -710,6 +710,90 @@ void main() {
     expect(find.byTooltip('Dismiss banner'), findsNothing);
     expect(find.textContaining('Reclassify spend to Outings'), findsNothing);
   });
+
+  testWidgets('InsightsScreen allows switching to previous month cycle and shows past spend', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final today = LocalDate.today();
+    final currentCycle = PayCycle.containing(today, 1);
+    final prevCycle = currentCycle.previous(1);
+    final prevDate = prevCycle.start.addDays(5);
+
+    final testLedger = Ledger(
+      settings: const Settings(
+        stipendPaise: 2000000,
+        cycleStartDay: 1,
+        hideAmounts: false,
+        onboarded: true,
+      ),
+      categories: const [
+        Category(id: 'food', name: 'Food', icon: 'food', isSystem: true, sortOrder: 0),
+      ],
+      transactions: [
+        Txn(
+          id: 'cur_t',
+          amountPaise: 12000,
+          direction: Direction.debit,
+          occurredAtMs: DateTime.now().millisecondsSinceEpoch,
+          localDate: today,
+          merchant: 'Current Lunch',
+          categoryId: 'food',
+          bucket: Bucket.daily,
+          note: '',
+        ),
+        Txn(
+          id: 'prev_t',
+          amountPaise: 99900,
+          direction: Direction.debit,
+          occurredAtMs: prevDate.dateTime.millisecondsSinceEpoch,
+          localDate: prevDate,
+          merchant: 'Prev Month Dinner',
+          categoryId: 'food',
+          bucket: Bucket.daily,
+          note: '',
+        ),
+      ],
+      outings: const [],
+    );
+
+    await tester.pumpWidget(_wrap(const InsightsScreen(), ledger: testLedger));
+    await tester.pumpAndSettle();
+
+    expect(find.text('₹120'), findsWidgets);
+    expect(find.text('₹999'), findsNothing);
+
+    // Step back to previous month
+    await tester.tap(find.byTooltip('Previous month'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Past'), findsOneWidget);
+    expect(find.text('₹999'), findsWidgets);
+  });
+
+  testWidgets('OutingsScreen card exposes Export button opening PDF and Excel options', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(_wrap(const OutingsScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Export'), findsOneWidget);
+    await tester.tap(find.text('Export'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Export "Nandi Hills Trek"'), findsOneWidget);
+    expect(find.text('Export as PDF Statement'), findsOneWidget);
+    expect(find.text('Export as Excel / Sheets (.csv)'), findsOneWidget);
+  });
 }
 
 

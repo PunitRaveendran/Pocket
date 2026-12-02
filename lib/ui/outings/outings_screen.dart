@@ -4,12 +4,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/dates.dart';
+import '../../core/export.dart';
 import '../../core/money.dart';
+import '../../core/pdf_export.dart';
 import '../../data/models.dart';
 import '../../l10n/copy.dart';
 import '../../state/ledger.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
+import '../sheets/export_picker_sheet.dart';
 import '../sheets/outing_sheet.dart';
 import '../widgets/hairline.dart';
 import '../widgets/primary_button.dart';
@@ -32,7 +35,7 @@ class _OutingsScreenState extends ConsumerState<OutingsScreen> {
     final t = TokenScope.of(context);
     final async = ref.watch(
       ledgerProvider.select(
-        (a) => a.whenData((l) => (l.settings, l.outings, l.transactions)),
+        (a) => a.whenData((l) => (l.settings, l.categories, l.outings, l.transactions)),
       ),
     );
 
@@ -40,10 +43,10 @@ class _OutingsScreenState extends ConsumerState<OutingsScreen> {
       loading: () => const SizedBox.shrink(),
       error: (e, _) => Center(child: Text('$e')),
       data: (data) {
-        final (settings, outings, transactions) = data;
+        final (settings, categories, outings, transactions) = data;
         final ledger = Ledger(
           settings: settings,
-          categories: const [],
+          categories: categories,
           transactions: transactions,
           outings: outings,
         );
@@ -206,7 +209,7 @@ class _OutingsScreenState extends ConsumerState<OutingsScreen> {
                         final g = currentCycleGroups[index];
                         return Padding(
                           padding: const EdgeInsets.only(bottom: Space.x4),
-                          child: _OutingCard(group: g, hideAmounts: hide),
+                          child: _OutingCard(ledger: ledger, group: g, hideAmounts: hide),
                         );
                       },
                       childCount: currentCycleGroups.length,
@@ -275,7 +278,7 @@ class _OutingsScreenState extends ConsumerState<OutingsScreen> {
                         final g = pastCycleGroups[index];
                         return Padding(
                           padding: const EdgeInsets.only(bottom: Space.x4),
-                          child: _OutingCard(group: g, hideAmounts: hide),
+                          child: _OutingCard(ledger: ledger, group: g, hideAmounts: hide),
                         );
                       },
                       childCount: pastCycleGroups.length,
@@ -299,7 +302,7 @@ class _OutingsScreenState extends ConsumerState<OutingsScreen> {
                         final g = currentCycleGroups[index];
                         return Padding(
                           padding: const EdgeInsets.only(bottom: Space.x4),
-                          child: _OutingCard(group: g, hideAmounts: hide),
+                          child: _OutingCard(ledger: ledger, group: g, hideAmounts: hide),
                         );
                       },
                       childCount: currentCycleGroups.length,
@@ -322,7 +325,7 @@ class _OutingsScreenState extends ConsumerState<OutingsScreen> {
                         final g = pastCycleGroups[index];
                         return Padding(
                           padding: const EdgeInsets.only(bottom: Space.x4),
-                          child: _OutingCard(group: g, hideAmounts: hide),
+                          child: _OutingCard(ledger: ledger, group: g, hideAmounts: hide),
                         );
                       },
                       childCount: pastCycleGroups.length,
@@ -340,10 +343,54 @@ class _OutingsScreenState extends ConsumerState<OutingsScreen> {
 }
 
 class _OutingCard extends ConsumerWidget {
-  const _OutingCard({required this.group, required this.hideAmounts});
+  const _OutingCard({
+    required this.ledger,
+    required this.group,
+    required this.hideAmounts,
+  });
 
+  final Ledger ledger;
   final _Group group;
   final bool hideAmounts;
+
+  Outing _resolveOuting() {
+    return ledger.outingById(group.id) ??
+        Outing(id: group.id, title: group.title, localDate: group.date, note: '');
+  }
+
+  Future<void> _exportPdf(BuildContext context) async {
+    try {
+      final result = await SummaryPdfExporter.saveOutingPdf(
+        ledger,
+        outing: _resolveOuting(),
+        txns: group.txns,
+      );
+      if (context.mounted) showExportSavedSnackBar(context, result);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to export outing PDF: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _exportCsv(BuildContext context) async {
+    try {
+      final result = await LedgerExport.saveOutingCsv(
+        ledger,
+        outing: _resolveOuting(),
+        txns: group.txns,
+      );
+      if (context.mounted) showExportSavedSnackBar(context, result);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to export outing Excel CSV: $e')),
+        );
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -385,13 +432,37 @@ class _OutingCard extends ConsumerWidget {
                   padding: EdgeInsets.zero,
                   color: t.card,
                   onSelected: (val) {
-                    if (val == 'edit') {
+                    if (val == 'export_pdf') {
+                      _exportPdf(context);
+                    } else if (val == 'export_csv') {
+                      _exportCsv(context);
+                    } else if (val == 'edit') {
                       _editOutingTitle(context, ref);
                     } else if (val == 'delete') {
                       _confirmDelete(context, ref);
                     }
                   },
                   itemBuilder: (ctx) => [
+                    PopupMenuItem(
+                      value: 'export_pdf',
+                      child: Row(
+                        children: [
+                          Icon(Icons.picture_as_pdf_outlined, size: 16, color: t.accent),
+                          const SizedBox(width: 8),
+                          Text('Export PDF', style: TypeScale.body(t.ink)),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'export_csv',
+                      child: Row(
+                        children: [
+                          Icon(Icons.table_chart_outlined, size: 16, color: t.inkSoft),
+                          const SizedBox(width: 8),
+                          Text('Export Excel (.csv)', style: TypeScale.body(t.ink)),
+                        ],
+                      ),
+                    ),
                     PopupMenuItem(
                       value: 'edit',
                       child: Text('Rename trip', style: TypeScale.body(t.ink)),
@@ -521,18 +592,55 @@ class _OutingCard extends ConsumerWidget {
             ),
           const Hairline(),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: 4),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () => showOutingSheet(
-                  context,
-                  existingOutingId: group.id,
-                  title: group.title,
+            padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: 2),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () => showOutingSheet(
+                        context,
+                        existingOutingId: group.id,
+                        title: group.title,
+                      ),
+                      icon: Icon(Icons.add, size: 16, color: t.accent),
+                      label: Text(
+                        'Add spend',
+                        style: TypeScale.caption(t.accent).copyWith(fontWeight: FontWeight.w600),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
                 ),
-                icon: Icon(Icons.add, size: 16, color: t.accent),
-                label: Text('Add spend to this outing', style: TypeScale.caption(t.accent)),
-              ),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    showOutingExportSheet(
+                      context,
+                      ledger: ledger,
+                      outing: _resolveOuting(),
+                      txns: group.txns,
+                    );
+                  },
+                  icon: Icon(Icons.ios_share_outlined, size: 15, color: t.inkSoft),
+                  label: Text(
+                    'Export',
+                    style: TypeScale.caption(t.inkSoft).copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
             ),
           ),
         ],

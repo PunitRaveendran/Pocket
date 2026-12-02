@@ -9,26 +9,46 @@ import '../../data/models.dart';
 import '../../state/ledger.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
+import 'export_picker_sheet.dart';
 
-Future<void> showMonthEndReceipt(BuildContext context, Ledger ledger) {
+Future<void> showMonthEndReceipt(BuildContext context, Ledger ledger, {PayCycle? targetCycle}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (ctx) => MonthEndReceiptSheet(ledger: ledger),
+    builder: (ctx) => MonthEndReceiptSheet(ledger: ledger, targetCycle: targetCycle),
   );
 }
 
-class MonthEndReceiptSheet extends StatelessWidget {
-  const MonthEndReceiptSheet({super.key, required this.ledger});
+class MonthEndReceiptSheet extends StatefulWidget {
+  const MonthEndReceiptSheet({super.key, required this.ledger, this.targetCycle});
 
   final Ledger ledger;
+  final PayCycle? targetCycle;
+
+  @override
+  State<MonthEndReceiptSheet> createState() => _MonthEndReceiptSheetState();
+}
+
+class _MonthEndReceiptSheetState extends State<MonthEndReceiptSheet> {
+  late PayCycle _cycle;
+
+  @override
+  void initState() {
+    super.initState();
+    final today = LocalDate.today();
+    _cycle = widget.targetCycle ?? PayCycle.containing(today, widget.ledger.settings.cycleStartDay);
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = TokenScope.of(context);
+    final ledger = widget.ledger;
     final today = LocalDate.today();
-    final cycle = PayCycle.containing(today, ledger.settings.cycleStartDay);
+    final startDay = ledger.settings.cycleStartDay;
+    final currentCycle = PayCycle.containing(today, startDay);
+    final cycle = _cycle;
+    final isCurrentCycle = cycle == currentCycle;
     final s = ledger.settings;
 
     final stipend = s.stipendPaise;
@@ -128,10 +148,37 @@ class MonthEndReceiptSheet extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        Text(
-                          'Cycle: $cycleRangeStr',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontFamily: 'monospace', fontSize: 10, color: t.inkSoft),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            InkWell(
+                              onTap: () => setState(() => _cycle = cycle.previous(startDay)),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                child: Icon(Icons.chevron_left, size: 16, color: t.inkSoft),
+                              ),
+                            ),
+                            Flexible(
+                              child: Text(
+                                'Cycle: $cycleRangeStr',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontFamily: 'monospace', fontSize: 10, color: t.inkSoft),
+                              ),
+                            ),
+                            InkWell(
+                              onTap: isCurrentCycle
+                                  ? null
+                                  : () => setState(() => _cycle = cycle.next(startDay)),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                child: Icon(
+                                  Icons.chevron_right,
+                                  size: 16,
+                                  color: isCurrentCycle ? t.inkSoft.withValues(alpha: 0.3) : t.inkSoft,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                         Text(
                           'Printed: ${DateFormat('d MMM yyyy, HH:mm').format(DateTime.now())}',
@@ -260,19 +307,8 @@ class MonthEndReceiptSheet extends StatelessWidget {
                     label: Text('Download PDF', style: TypeScale.body(t.accent).copyWith(fontWeight: FontWeight.w600)),
                     onPressed: () async {
                       try {
-                        final result = await SummaryPdfExporter.saveSummaryPdf(ledger);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Statement saved (${result.filename})'),
-                              action: SnackBarAction(
-                                label: 'Open',
-                                onPressed: () => SummaryPdfExporter.openPdf(result),
-                              ),
-                              duration: const Duration(seconds: 6),
-                            ),
-                          );
-                        }
+                        final result = await SummaryPdfExporter.saveSummaryPdf(ledger, targetCycle: cycle);
+                        if (context.mounted) showExportSavedSnackBar(context, result);
                       } catch (e) {
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
