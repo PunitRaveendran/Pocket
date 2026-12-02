@@ -3,6 +3,7 @@ import 'package:pocket/core/dates.dart';
 import 'package:pocket/core/export.dart';
 import 'package:pocket/core/pdf_export.dart';
 import 'package:pocket/data/models.dart';
+import 'package:pocket/domain/trip_splitter.dart';
 import 'package:pocket/state/ledger.dart';
 
 void main() {
@@ -298,6 +299,134 @@ void main() {
     final novPdf = await SummaryPdfExporter.saveSummaryPdf(ledger, targetCycle: novCycle);
     expect(novPdf.filename, 'Pocket_Statement_2026-11-01.pdf');
     expect(await novPdf.file.exists(), isTrue);
+  });
+
+  test('FriendPassbook computes Debit/Credit/Running Balance and generates PDF & CSV', () async {
+    final splits = [
+      FriendSplit(
+        id: 's1',
+        friendName: 'Easwardev',
+        amountPaise: 11900,
+        direction: SplitDirection.youOwe,
+        occurredAtMs: DateTime(2026, 11, 24, 14, 29).millisecondsSinceEpoch,
+        localDate: const LocalDate(2026, 11, 24),
+        note: 'Ghee roast + lime juice',
+      ),
+      FriendSplit(
+        id: 's2',
+        friendName: 'Easwardev',
+        amountPaise: 1300,
+        direction: SplitDirection.youAreOwed,
+        occurredAtMs: DateTime(2026, 11, 24, 14, 50).millisecondsSinceEpoch,
+        localDate: const LocalDate(2026, 11, 24),
+        note: 'gowri shankar to railway station',
+      ),
+      FriendSplit(
+        id: 's3',
+        friendName: 'Easwardev',
+        amountPaise: 20000,
+        direction: SplitDirection.youAreOwed,
+        occurredAtMs: DateTime(2026, 11, 25, 23, 59).millisecondsSinceEpoch,
+        localDate: const LocalDate(2026, 11, 25),
+        note: 'scooter',
+      ),
+      FriendSplit(
+        id: 's4',
+        friendName: 'Easwardev',
+        amountPaise: 1200,
+        direction: SplitDirection.youOwe,
+        occurredAtMs: DateTime(2026, 11, 29, 10, 47).millisecondsSinceEpoch,
+        localDate: const LocalDate(2026, 11, 29),
+        note: 'lighthouse',
+      ),
+      FriendSplit(
+        id: 's5',
+        friendName: 'Easwardev',
+        amountPaise: 16100,
+        direction: SplitDirection.youOwe,
+        occurredAtMs: DateTime(2026, 11, 29, 10, 48).millisecondsSinceEpoch,
+        localDate: const LocalDate(2026, 11, 29),
+        note: 'petrol',
+      ),
+      FriendSplit(
+        id: 's6',
+        friendName: 'Easwardev',
+        amountPaise: 13500,
+        direction: SplitDirection.youOwe,
+        occurredAtMs: DateTime(2026, 11, 29, 12, 0).millisecondsSinceEpoch,
+        localDate: const LocalDate(2026, 11, 29),
+        note: 'lunch',
+      ),
+    ];
+
+    final passbook = FriendPassbook.fromSplits(friendName: 'Easwardev', splits: splits);
+    expect(passbook.totalCreditPaise, 21300);
+    expect(passbook.totalDebitPaise, 42700);
+    expect(passbook.netBalancePaise, -21400);
+    expect(passbook.entries[0].runningBalancePaise, -11900);
+    expect(passbook.entries[1].runningBalancePaise, -10600);
+    expect(passbook.entries[2].runningBalancePaise, 9400);
+    expect(passbook.entries[3].runningBalancePaise, 8200);
+    expect(passbook.entries[4].runningBalancePaise, -7900);
+    expect(passbook.entries[5].runningBalancePaise, -21400);
+
+    final csv = LedgerExport.toFriendLedgerCsv(passbook);
+    expect(csv.contains('Debit (You Owe),Credit (They Owe You),Running Balance'), isTrue);
+    expect(csv.contains('Ghee roast + lime juice'), isTrue);
+    expect(csv.contains('-214.00'), isTrue);
+
+    final pdfRes = await SummaryPdfExporter.saveFriendLedgerPdf(passbook);
+    expect(pdfRes.filename, 'Pocket_Statement_Easwardev_2026-11-29.pdf');
+    expect(await pdfRes.file.exists(), isTrue);
+  });
+
+  test('TripSplitEngine calculates Who Owes Whom settlements and generates PDF/CSV', () async {
+    final expenses = [
+      TripExpense(
+        id: 'e1',
+        title: 'Petrol',
+        paidBy: 'Easwardev',
+        amountPaise: 60000, // 600 Rs
+        splitAmong: const ['You', 'Easwardev', 'Rahul'],
+        occurredAtMs: DateTime(2026, 11, 29, 10, 0).millisecondsSinceEpoch,
+      ),
+      TripExpense(
+        id: 'e2',
+        title: 'Dinner',
+        paidBy: 'You',
+        amountPaise: 90000, // 900 Rs
+        splitAmong: const ['You', 'Easwardev', 'Rahul'],
+        occurredAtMs: DateTime(2026, 11, 29, 21, 0).millisecondsSinceEpoch,
+      ),
+    ];
+
+    final summary = TripSplitEngine.settle(
+      participants: const ['You', 'Easwardev', 'Rahul'],
+      expenses: expenses,
+    );
+
+    expect(summary.totalExpensePaise, 150000);
+    final byPerson = {for (final b in summary.balances) b.name: b};
+    // Total 1500 / 3 = 500 each -> You +400, Easwardev +100, Rahul -500
+    expect(byPerson['You']!.netPaise, 40000);
+    expect(byPerson['Easwardev']!.netPaise, 10000);
+    expect(byPerson['Rahul']!.netPaise, -50000);
+
+    expect(summary.transfers.length, 2);
+    expect(summary.transfers[0].from, 'Rahul');
+    expect(summary.transfers[0].to, 'You');
+    expect(summary.transfers[0].amountPaise, 40000);
+    expect(summary.transfers[1].from, 'Rahul');
+    expect(summary.transfers[1].to, 'Easwardev');
+    expect(summary.transfers[1].amountPaise, 10000);
+
+    final pdfRes = await SummaryPdfExporter.saveTripSettlementPdf(
+      tripName: 'Coorg Trip',
+      expenses: expenses,
+      summary: summary,
+    );
+    expect(pdfRes.filename.startsWith('Pocket_Trip_Split_Coorg_Trip_'), isTrue);
+    expect(await pdfRes.file.exists(), isTrue);
   });
 }
 

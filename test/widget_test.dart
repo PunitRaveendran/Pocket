@@ -794,6 +794,36 @@ void main() {
     expect(find.text('Export as PDF Statement'), findsOneWidget);
     expect(find.text('Export as Excel / Sheets (.csv)'), findsOneWidget);
   });
+
+  testWidgets('SplitsScreen opens Friend Passbook Statement and Trip Split sheets cleanly', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(_wrap(const SplitsScreen()));
+    await tester.pumpAndSettle();
+
+    // Open Trip Split from Splits header
+    expect(find.text('Trip Split'), findsOneWidget);
+    await tester.tap(find.text('Trip Split'));
+    await tester.pumpAndSettle();
+    expect(find.text('Trip Group Split'), findsOneWidget);
+    expect(find.text('1. Participants (1)'), findsOneWidget);
+
+    // Close Trip Split sheet
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+
+    // Open Passbook Statement for a friend
+    await tester.tap(find.byTooltip('Passbook Statement').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Total Credit(+)'), findsOneWidget);
+    expect(find.text('Total Debit(-)'), findsOneWidget);
+    expect(find.text('Net Balance'), findsOneWidget);
+  });
 }
 
 

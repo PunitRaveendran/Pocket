@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../data/models.dart';
+import '../domain/trip_splitter.dart';
 import 'dates.dart';
 import 'export_file_saver.dart';
 
@@ -95,6 +96,77 @@ class LedgerExport {
     final csv = toOutingCsv(ledger, outing: outing, txns: txns);
     final token = ExportFileSaver.safeFileToken(outing.title, fallback: 'Outing');
     return saveCsvFile(csv, filename: 'Pocket_Outing_${token}_${outing.localDate.ymd}.csv');
+  }
+
+  /// Generates a CSV passbook matching Debit / Credit / Running Balance for a single friend.
+  static String toFriendLedgerCsv(FriendPassbook passbook) {
+    final buffer = StringBuffer();
+    buffer.writeln('Date,Time,Notes,Status,Debit (You Owe),Credit (They Owe You),Running Balance');
+
+    for (final e in passbook.entries) {
+      final s = e.split;
+      final date = s.localDate.ymd;
+      final time = _formatTime(s.occurredAt);
+      final note = _escapeCsv(s.note.isNotEmpty ? s.note : 'Split');
+      final status = s.isSettled ? 'Settled' : 'Active';
+      final debit = e.debitPaise > 0 ? (e.debitPaise / 100).toStringAsFixed(2) : '';
+      final credit = e.creditPaise > 0 ? (e.creditPaise / 100).toStringAsFixed(2) : '';
+      final bal = (e.runningBalancePaise / 100).toStringAsFixed(2);
+      buffer.writeln('$date,$time,$note,$status,$debit,$credit,$bal');
+    }
+
+    buffer.writeln(
+      'TOTAL,,"${_escapeCsv(passbook.friendName)} Net Balance",,${(passbook.totalDebitPaise / 100).toStringAsFixed(2)},${(passbook.totalCreditPaise / 100).toStringAsFixed(2)},${(passbook.netBalancePaise / 100).toStringAsFixed(2)}',
+    );
+    return buffer.toString();
+  }
+
+  static Future<ExportFileResult> saveFriendLedgerCsv(FriendPassbook passbook) {
+    final csv = toFriendLedgerCsv(passbook);
+    final token = ExportFileSaver.safeFileToken(passbook.friendName, fallback: 'Friend');
+    return saveCsvFile(csv, filename: 'Pocket_Ledger_${token}_${passbook.asOfDate.ymd}.csv');
+  }
+
+  /// Generates a complete Trip "Who Owes Whom" CSV with expenses, per-person net balances, and transfers.
+  static String toTripSettlementCsv({
+    required String tripName,
+    required List<TripExpense> expenses,
+    required TripSettlementSummary summary,
+  }) {
+    final buffer = StringBuffer();
+    buffer.writeln('Section,Title / From,Paid By / To,Amount (Rupees),Split Among / Details');
+
+    for (final e in expenses) {
+      final dt = e.occurredAt;
+      final d = '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+      final amt = (e.amountPaise / 100).toStringAsFixed(2);
+      final among = _escapeCsv(e.splitAmong.join(' & '));
+      buffer.writeln('Expense,${_escapeCsv(e.title)},${_escapeCsv(e.paidBy)},$amt,$d ($among)');
+    }
+
+    for (final b in summary.balances) {
+      final net = (b.netPaise / 100).toStringAsFixed(2);
+      final paid = (b.totalPaidPaise / 100).toStringAsFixed(2);
+      final share = (b.fairSharePaise / 100).toStringAsFixed(2);
+      buffer.writeln('Person Net,${_escapeCsv(b.name)},,$net,Paid $paid / Share $share');
+    }
+
+    for (final tr in summary.transfers) {
+      final amt = (tr.amountPaise / 100).toStringAsFixed(2);
+      buffer.writeln('Settlement,${_escapeCsv(tr.from)},${_escapeCsv(tr.to)},$amt,${_escapeCsv(tr.from)} pays ${_escapeCsv(tr.to)}');
+    }
+
+    return buffer.toString();
+  }
+
+  static Future<ExportFileResult> saveTripSettlementCsv({
+    required String tripName,
+    required List<TripExpense> expenses,
+    required TripSettlementSummary summary,
+  }) {
+    final csv = toTripSettlementCsv(tripName: tripName, expenses: expenses, summary: summary);
+    final token = ExportFileSaver.safeFileToken(tripName, fallback: 'Trip');
+    return saveCsvFile(csv, filename: 'Pocket_Trip_Split_${token}_${LocalDate.today().ymd}.csv');
   }
 
   static String _formatTime(DateTime dt) {

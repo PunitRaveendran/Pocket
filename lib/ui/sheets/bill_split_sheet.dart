@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/dates.dart';
 import '../../core/money.dart';
+import '../../data/models.dart';
 import '../../state/ledger.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
@@ -86,6 +87,8 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
   late LocalDate _date;
   bool _isEqualSplit = true;
   int _stepperCount = 2; // Total people including user
+  Bucket _bucket = Bucket.daily;
+  final TextEditingController _outingTitleController = TextEditingController();
 
   @override
   void initState() {
@@ -110,6 +113,7 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
     _merchantController.dispose();
     _friendsController.dispose();
     _myShareController.dispose();
+    _outingTitleController.dispose();
     for (final f in _customFriends) {
       f.dispose();
     }
@@ -306,14 +310,17 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
           merchant: merchant,
           note: 'Split with ${friendsList.map((f) => f.friendName).join(", ")}',
           pendingInboxId: widget.pendingInboxId,
+          bucket: _bucket,
+          outingTitle: _bucket == Bucket.outing ? _outingTitleController.text.trim() : null,
         );
 
     if (mounted) {
       Navigator.pop(context, true);
+      final targetBucketLabel = _bucket == Bucket.outing ? 'Outings' : 'Today’s spend';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Recorded ${Money.formatPaise(mySharePaise)} to Today’s spend and ${Money.formatPaise(friendsTotalPaise)} in Splits!',
+            'Recorded ${Money.formatPaise(mySharePaise)} to $targetBucketLabel and ${Money.formatPaise(friendsTotalPaise)} in Splits!',
           ),
           duration: const Duration(seconds: 3),
         ),
@@ -933,6 +940,43 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
                       ),
                       const SizedBox(height: Space.x3),
 
+                      // Bucket Selector (Daily Allowance vs Outing/Trip)
+                      Row(
+                        children: [
+                          Text(
+                            'Record my share in:',
+                            style: TypeScale.caption(t.inkSoft).copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(width: 8),
+                          LedgerChip(
+                            label: 'Daily',
+                            selected: _bucket == Bucket.daily,
+                            onTap: () => setState(() => _bucket = Bucket.daily),
+                          ),
+                          const SizedBox(width: 6),
+                          LedgerChip(
+                            label: 'Outing / Trip',
+                            selected: _bucket == Bucket.outing,
+                            onTap: () => setState(() => _bucket = Bucket.outing),
+                          ),
+                        ],
+                      ),
+                      if (_bucket == Bucket.outing) ...[
+                        const SizedBox(height: Space.x2),
+                        TextField(
+                          controller: _outingTitleController,
+                          style: TypeScale.body(t.ink),
+                          cursorColor: t.accent,
+                          decoration: InputDecoration(
+                            labelText: 'Outing / Trip name (optional)',
+                            hintText: 'e.g. Coorg Trip, Movie Night',
+                            isDense: true,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(Space.controlRadius)),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: Space.x3),
+
                       // Merchant / Note
                       TextField(
                         controller: _merchantController,
@@ -952,7 +996,7 @@ class _BillSplitSheetState extends ConsumerState<BillSplitSheet> {
 
                       // Action Button
                       PrimaryButton(
-                        label: 'Record ${Money.formatPaise(mySharePaise)} to Today & ${Money.formatPaise(friendsTotalPaise)} to Splits',
+                        label: 'Record ${Money.formatPaise(mySharePaise)} to ${_bucket == Bucket.outing ? "Outings" : "Today"} & ${Money.formatPaise(friendsTotalPaise)} to Splits',
                         onPressed: _totalPaise > 0 ? _submit : null,
                       ),
                       const SizedBox(height: Space.x2),

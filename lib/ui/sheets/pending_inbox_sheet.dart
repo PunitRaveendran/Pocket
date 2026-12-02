@@ -227,6 +227,33 @@ class _PendingInboxSheetState extends ConsumerState<PendingInboxSheet> {
       () => TextEditingController(),
     );
 
+    // Check if an incoming credit automatically matches an open friend split or net balance
+    String? matchedSplitHint;
+    if (item.direction == Direction.credit && ledger != null) {
+      final friendGroups = <String, int>{};
+      for (final s in ledger.friendSplits) {
+        if (s.isSettled) continue;
+        final name = s.friendName.trim();
+        if (name.isEmpty) continue;
+        friendGroups[name] = (friendGroups[name] ?? 0) + s.signedPaise;
+      }
+      final rawLower = item.merchant.toLowerCase();
+      final resolvedLower = effectiveDisplayName.toLowerCase();
+      for (final entry in friendGroups.entries) {
+        if (entry.value <= 0) continue;
+        final fLower = entry.key.toLowerCase();
+        final nameMatch = rawLower.contains(fLower) ||
+            fLower.contains(rawLower) ||
+            resolvedLower.contains(fLower) ||
+            fLower.contains(resolvedLower);
+        if (nameMatch || entry.value == item.amountPaise) {
+          matchedSplitHint =
+              'Matches ${entry.key} (${Money.formatPaise(entry.value)} owed to you)';
+          if (nameMatch) break;
+        }
+      }
+    }
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -322,6 +349,32 @@ class _PendingInboxSheetState extends ConsumerState<PendingInboxSheet> {
                         ),
                       ],
                     ),
+                    if (matchedSplitHint != null) ...[
+                      const SizedBox(height: 4),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: t.accentTint,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.handshake_outlined, size: 12, color: t.accent),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                matchedSplitHint,
+                                style: TypeScale.caption(t.accent).copyWith(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -718,77 +771,171 @@ class _PendingInboxSheetState extends ConsumerState<PendingInboxSheet> {
         .where((s) => !s.isSettled && s.direction == SplitDirection.youAreOwed)
         .toList();
 
-    FriendSplit? chosenSplit;
-    if (openSplits.isNotEmpty) {
-      final match = openSplits.cast<FriendSplit?>().firstWhere(
-            (s) {
-              final fName = s!.friendName.toLowerCase();
-              final raw = item.merchant.toLowerCase();
-              final resolved = resolvedMerchant.toLowerCase();
-              return raw.contains(fName) ||
-                  fName.contains(raw) ||
-                  resolved.contains(fName) ||
-                  fName.contains(resolved);
-            },
-            orElse: () => null,
-          );
-      if (match != null) {
-        chosenSplit = match;
+    // Group active splits by friend so partial or multi-split repayments work seamlessly
+    final Map<String, List<FriendSplit>> byFriend = {};
+    for (final s in openSplits) {
+      final k = s.friendName.trim();
+      byFriend.putIfAbsent(k, () => []).add(s);
+    }
+
+    String? bestFriend;
+    for (final friend in byFriend.keys) {
+      final fLower = friend.toLowerCase();
+      final raw = item.merchant.toLowerCase();
+      final resolved = resolvedMerchant.toLowerCase();
+      if (raw.contains(fLower) ||
+          fLower.contains(raw) ||
+          resolved.contains(fLower) ||
+          fLower.contains(resolved)) {
+        bestFriend = friend;
+        break;
       }
     }
 
-    final selected = await showDialog<FriendSplit?>(
+    final action = await showDialog<({String type, String friendName, FriendSplit? single})>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Settle Friend Split', style: TypeScale.heading(t.ink)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Received ${Money.formatPaise(item.amountPaise)} from $resolvedMerchant.\nSelect which friend split to clear (won\'t be added to daily spending balance):',
-              style: TypeScale.caption(t.inkSoft),
-            ),
-            const SizedBox(height: Space.x3),
-            if (openSplits.isEmpty)
-              Text('No open friend splits found.', style: TypeScale.body(t.inkSoft))
-            else
-              for (final s in openSplits)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.person_outline, color: t.accent),
-                  title: Text(s.friendName, style: TypeScale.body(t.ink)),
-                  subtitle: Text(s.note.isNotEmpty ? s.note : 'Split share', style: TypeScale.caption(t.inkSoft)),
-                  trailing: Text(Money.formatPaise(s.amountPaise), style: TypeScale.title(t.ink)),
-                  onTap: () => Navigator.pop(ctx, s),
-                ),
-          ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Received ${Money.formatPaise(item.amountPaise)} from $resolvedMerchant.\nClear matching splits or record as payment (keeps daily allowance clean):',
+                style: TypeScale.caption(t.inkSoft),
+              ),
+              const SizedBox(height: Space.x3),
+              if (openSplits.isEmpty)
+                Text('No open friend splits found.', style: TypeScale.body(t.inkSoft))
+              else ...[
+                for (final entry in byFriend.entries) ...[
+                  Builder(
+                    builder: (_) {
+                      final totalOwed = entry.value.fold<int>(0, (s, x) => s + x.amountPaise);
+                      final isPartial = item.amountPaise < totalOwed;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: entry.key == bestFriend ? t.accentTint.withValues(alpha: 0.4) : t.paper,
+                          border: Border.all(color: entry.key == bestFriend ? t.accent : t.rule),
+                          borderRadius: BorderRadius.circular(Space.controlRadius),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(entry.key, style: TypeScale.body(t.ink).copyWith(fontWeight: FontWeight.w700)),
+                                Text('Owes ${Money.formatPaise(totalOwed)}',
+                                    style: TypeScale.caption(t.accent).copyWith(fontWeight: FontWeight.w700)),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                if (isPartial)
+                                  FilledButton(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: t.accent,
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                      minimumSize: Size.zero,
+                                    ),
+                                    onPressed: () => Navigator.pop(
+                                      ctx,
+                                      (type: 'partial', friendName: entry.key, single: null),
+                                    ),
+                                    child: Text(
+                                      'Record ${Money.formatPaise(item.amountPaise)} received',
+                                      style: TypeScale.caption(Colors.white),
+                                    ),
+                                  )
+                                else
+                                  FilledButton(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: t.accent,
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                      minimumSize: Size.zero,
+                                    ),
+                                    onPressed: () => Navigator.pop(
+                                      ctx,
+                                      (type: 'all', friendName: entry.key, single: null),
+                                    ),
+                                    child: Text(
+                                      'Settle All (${entry.value.length})',
+                                      style: TypeScale.caption(Colors.white),
+                                    ),
+                                  ),
+                                for (final s in entry.value)
+                                  OutlinedButton(
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                      minimumSize: Size.zero,
+                                    ),
+                                    onPressed: () => Navigator.pop(
+                                      ctx,
+                                      (type: 'single', friendName: entry.key, single: s),
+                                    ),
+                                    child: Text(
+                                      '${s.note.isNotEmpty ? s.note : "Split"} (${Money.formatPaise(s.amountPaise)})',
+                                      style: TypeScale.caption(t.ink),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ],
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, null),
             child: Text(Copy.cancel, style: TypeScale.body(t.inkSoft)),
           ),
-          if (chosenSplit != null)
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, chosenSplit),
-              child: Text('Settle with ${chosenSplit.friendName}', style: TypeScale.body(t.accent)),
-            ),
         ],
       ),
     );
 
-    if (selected != null) {
-      await ref.read(ledgerProvider.notifier).settleFriendSplit(selected.id, creditDaily: false);
-      await ref.read(ledgerProvider.notifier).dismissInboxTransaction(item.id);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Cleared split with ${selected.friendName}! Balance kept intact.'),
-            duration: const Duration(seconds: 2),
-          ),
-        );
+    if (action == null) return;
+
+    if (action.type == 'single' && action.single != null) {
+      await ref.read(ledgerProvider.notifier).settleFriendSplit(action.single!.id, creditDaily: false);
+    } else if (action.type == 'all') {
+      for (final s in (byFriend[action.friendName] ?? const <FriendSplit>[])) {
+        await ref.read(ledgerProvider.notifier).settleFriendSplit(s.id, creditDaily: false);
       }
+    } else if (action.type == 'partial') {
+      await ref.read(ledgerProvider.notifier).addFriendSplit(
+            friendName: action.friendName,
+            amountPaise: item.amountPaise,
+            direction: SplitDirection.youOwe,
+            date: item.localDate,
+            note: 'Payment received ($resolvedMerchant)',
+          );
+    }
+
+    await ref.read(ledgerProvider.notifier).dismissInboxTransaction(item.id);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            action.type == 'partial'
+                ? 'Recorded ${Money.formatPaise(item.amountPaise)} received from ${action.friendName}!'
+                : 'Cleared split with ${action.friendName}! Balance kept intact.',
+          ),
+          duration: const Duration(seconds: 2),
+        ),
+      );
     }
   }
 

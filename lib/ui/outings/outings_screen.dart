@@ -14,6 +14,7 @@ import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../sheets/export_picker_sheet.dart';
 import '../sheets/outing_sheet.dart';
+import '../sheets/trip_split_sheet.dart';
 import '../widgets/hairline.dart';
 import '../widgets/primary_button.dart';
 
@@ -436,6 +437,12 @@ class _OutingCard extends ConsumerWidget {
                       _exportPdf(context);
                     } else if (val == 'export_csv') {
                       _exportCsv(context);
+                    } else if (val == 'trip_split') {
+                      showTripSplitSheet(
+                        context,
+                        initialTripName: group.title,
+                        seedExpenses: group.txns,
+                      );
                     } else if (val == 'edit') {
                       _editOutingTitle(context, ref);
                     } else if (val == 'delete') {
@@ -443,6 +450,16 @@ class _OutingCard extends ConsumerWidget {
                     }
                   },
                   itemBuilder: (ctx) => [
+                    PopupMenuItem(
+                      value: 'trip_split',
+                      child: Row(
+                        children: [
+                          Icon(Icons.groups_outlined, size: 16, color: t.accent),
+                          const SizedBox(width: 8),
+                          Text('Who Owes Whom Split', style: TypeScale.body(t.ink)),
+                        ],
+                      ),
+                    ),
                     PopupMenuItem(
                       value: 'export_pdf',
                       child: Row(

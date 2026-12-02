@@ -281,6 +281,8 @@ class LedgerNotifier extends AsyncNotifier<Ledger> {
     required String merchant,
     String note = '',
     String? pendingInboxId,
+    Bucket bucket = Bucket.daily,
+    String? outingTitle,
   }) async {
     final pendingItem = pendingInboxId != null
         ? state.valueOrNull?.pendingInbox.where((p) => p.id == pendingInboxId).firstOrNull
@@ -294,6 +296,8 @@ class LedgerNotifier extends AsyncNotifier<Ledger> {
       merchant: merchant,
       note: note,
       pendingInboxId: pendingInboxId,
+      bucket: bucket,
+      outingTitle: outingTitle,
     );
     if (pendingItem?.messageId != null && pendingItem!.messageId!.isNotEmpty) {
       unawaited(archiveProcessedEmail(pendingItem.messageId));

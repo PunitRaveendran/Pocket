@@ -922,8 +922,25 @@ class PocketRepository {
     required String merchant,
     String note = '',
     String? pendingInboxId,
+    Bucket bucket = Bucket.daily,
+    String? outingTitle,
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
+    Outing? newOuting;
+    String? outingId;
+    if (bucket == Bucket.outing && mySharePaise > 0) {
+      final resolvedTitle = (outingTitle != null && outingTitle.trim().isNotEmpty)
+          ? outingTitle.trim()
+          : (merchant.trim().isNotEmpty ? merchant.trim() : 'Trip Split');
+      newOuting = Outing(
+        id: _uuid.v4(),
+        title: resolvedTitle,
+        localDate: date,
+        note: note.trim(),
+      );
+      outingId = newOuting.id;
+    }
+
     Txn? userTxn;
     if (mySharePaise > 0) {
       userTxn = Txn(
@@ -934,7 +951,8 @@ class PocketRepository {
         localDate: date,
         merchant: merchant.isNotEmpty ? merchant : 'Bill Split',
         categoryId: categoryId.isNotEmpty ? categoryId : 'food',
-        bucket: Bucket.daily,
+        bucket: bucket,
+        outingId: outingId,
         note: note.isNotEmpty
             ? '$note (My share of ${Money.formatPaise(totalAmountPaise)})'
             : 'My share of ${Money.formatPaise(totalAmountPaise)}',
@@ -960,6 +978,7 @@ class PocketRepository {
     }
 
     if (_isInMemory) {
+      if (newOuting != null) _webOutings.insert(0, newOuting);
       if (userTxn != null) _webTxns.insert(0, userTxn);
       for (final s in newSplits) {
         _webSplits.insert(0, s);
@@ -978,6 +997,14 @@ class PocketRepository {
 
     final db = await _db.db;
     await db.transaction((txn) async {
+      if (newOuting != null) {
+        await txn.insert('outings', {
+          'id': newOuting.id,
+          'title': newOuting.title,
+          'local_date': newOuting.localDate.ymd,
+          'note': newOuting.note,
+        });
+      }
       if (userTxn != null) {
         await txn.insert('txns', _txnToRow(userTxn));
       }

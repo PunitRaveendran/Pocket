@@ -10,7 +10,9 @@ import '../../state/ledger.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../sheets/bill_split_sheet.dart';
+import '../sheets/friend_ledger_sheet.dart';
 import '../sheets/split_sheet.dart';
+import '../sheets/trip_split_sheet.dart';
 import '../widgets/chips.dart';
 import '../widgets/hairline.dart';
 
@@ -142,17 +144,37 @@ class _SplitsScreenState extends ConsumerState<SplitsScreen> with AutomaticKeepA
                                   color: net > 0 ? t.accent : t.inkSoft,
                                 ),
                                 const SizedBox(width: 8),
-                                Text(
-                                  net > 0
-                                      ? 'Overall: You get back'
-                                      : net < 0
-                                          ? 'Overall: You owe'
-                                          : 'All settled up',
-                                  style: TypeScale.caption(t.inkSoft).copyWith(fontWeight: FontWeight.w600),
+                                Expanded(
+                                  child: Text(
+                                    net > 0
+                                        ? 'Overall: You get back'
+                                        : net < 0
+                                            ? 'Overall: You owe'
+                                            : 'All settled up',
+                                    style: TypeScale.caption(t.inkSoft).copyWith(fontWeight: FontWeight.w600),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
-                                const Spacer(),
+                                const SizedBox(width: 4),
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: Icon(Icons.groups_outlined, color: t.accent, size: 17),
+                                  label: Text(
+                                    'Trip Split',
+                                    style: TypeScale.caption(t.accent).copyWith(fontWeight: FontWeight.w700),
+                                  ),
+                                  onPressed: () {
+                                    HapticFeedback.selectionClick();
+                                    showTripSplitSheet(context);
+                                  },
+                                ),
                                 IconButton(
-                                  padding: EdgeInsets.zero,
+                                  padding: const EdgeInsets.only(left: 4),
                                   constraints: const BoxConstraints(),
                                   icon: Icon(Icons.calculate_outlined, color: t.inkSoft, size: 20),
                                   tooltip: 'Quick Group Split Calculator',
@@ -637,12 +659,21 @@ class _SplitsScreenState extends ConsumerState<SplitsScreen> with AutomaticKeepA
                     ),
                   ],
                   const Spacer(),
+                  IconButton(
+                    icon: Icon(Icons.receipt_long_outlined, size: 18, color: t.inkSoft),
+                    tooltip: 'Passbook Statement',
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    constraints: const BoxConstraints(),
+                    onPressed: () => showFriendLedgerSheet(context, friendName: group.friendName),
+                  ),
                   PopupMenuButton<String>(
                     icon: Icon(Icons.more_vert, size: 18, color: t.inkSoft),
                     color: t.card,
                     onSelected: (val) {
                       final split = group.splits.first;
-                      if (val == 'remind') {
+                      if (val == 'passbook') {
+                        showFriendLedgerSheet(context, friendName: group.friendName);
+                      } else if (val == 'remind') {
                         _sendReminderMessage(
                           context,
                           friendName: group.friendName,
@@ -656,6 +687,10 @@ class _SplitsScreenState extends ConsumerState<SplitsScreen> with AutomaticKeepA
                       }
                     },
                     itemBuilder: (ctx) => [
+                      PopupMenuItem(
+                        value: 'passbook',
+                        child: Text('Passbook Statement (PDF)', style: TypeScale.body(t.ink)),
+                      ),
                       if (isOwed)
                         PopupMenuItem(
                           value: 'remind',
@@ -724,13 +759,22 @@ class _SplitsScreenState extends ConsumerState<SplitsScreen> with AutomaticKeepA
                     ),
                   ],
                   const Spacer(),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                      minimumSize: Size.zero,
+                    ),
+                    onPressed: () => showFriendLedgerSheet(context, friendName: group.friendName),
+                    icon: Icon(Icons.receipt_long_outlined, size: 15, color: t.inkSoft),
+                    label: Text('Passbook', style: TypeScale.caption(t.inkSoft)),
+                  ),
                   TextButton(
                     style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                       minimumSize: Size.zero,
                     ),
                     onPressed: () => setState(() => _expandedFriends.add(group.friendName)),
-                    child: Text('View Details', style: TypeScale.caption(t.inkSoft)),
+                    child: Text('Details', style: TypeScale.caption(t.inkSoft)),
                   ),
                 ],
               ),
@@ -830,6 +874,29 @@ class _SplitsScreenState extends ConsumerState<SplitsScreen> with AutomaticKeepA
                 ),
               ),
               const Hairline(indent: 14),
+            ],
+            if (group.splits.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      side: BorderSide(color: t.rule),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(Space.controlRadius),
+                      ),
+                    ),
+                    icon: Icon(Icons.receipt_long_outlined, size: 16, color: t.ink),
+                    onPressed: () => showFriendLedgerSheet(context, friendName: group.friendName),
+                    label: Text(
+                      'Passbook Statement & PDF',
+                      style: TypeScale.caption(t.ink).copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ),
             ],
             if (group.activeCount > 1) ...[
               Padding(
@@ -1104,6 +1171,19 @@ class _SplitsScreenState extends ConsumerState<SplitsScreen> with AutomaticKeepA
                 onTap: () {
                   Navigator.pop(ctx);
                   showBillSplitSheet(context, totalAmountPaise: 0, allowEditTotal: true);
+                },
+              ),
+              const Hairline(indent: 56),
+              ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: t.accentTint,
+                  child: Icon(Icons.groups_outlined, color: t.accent),
+                ),
+                title: Text('Trip Group Split (Who Owes Whom)', style: TypeScale.body(t.ink).copyWith(fontWeight: FontWeight.w700)),
+                subtitle: Text('Multiple payers on a trip — computes who pays whom', style: TypeScale.caption(t.inkSoft)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  showTripSplitSheet(context);
                 },
               ),
               const Hairline(indent: 56),
