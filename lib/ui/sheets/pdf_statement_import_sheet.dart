@@ -43,7 +43,8 @@ class _PdfStatementImportSheetState
   bool _needsPassword = false;
   bool _obscurePassword = true;
   bool _isBusy = false;
-  bool _includeCredits = false;
+  final Set<String> _selectedFingerprints = {};
+  PdfCreditBehavior _creditBehavior = PdfCreditBehavior.refund;
   String? _errorText;
 
   @override
@@ -83,7 +84,8 @@ class _PdfStatementImportSheetState
         _parseResult = null;
         _needsPassword = false;
         _passwordController.clear();
-        _includeCredits = false;
+        _selectedFingerprints.clear();
+        _creditBehavior = PdfCreditBehavior.refund;
       });
       await _attemptParse(password: null);
     } catch (e) {
@@ -138,6 +140,9 @@ class _PdfStatementImportSheetState
           _isBusy = false;
           _needsPassword = false;
           _parseResult = result;
+          _selectedFingerprints
+            ..clear()
+            ..addAll(result.transactions.map((t) => t.fingerprint));
           _errorText = result.transactions.isEmpty
               ? 'No bank statement transactions were detected in this PDF.'
               : null;
@@ -159,6 +164,10 @@ class _PdfStatementImportSheetState
   Future<void> _confirmImport() async {
     final parsed = _parseResult;
     if (parsed == null || parsed.transactions.isEmpty || _isBusy) return;
+    final selected = parsed.transactions
+        .where((t) => _selectedFingerprints.contains(t.fingerprint))
+        .toList();
+    if (selected.isEmpty) return;
 
     setState(() {
       _isBusy = true;
@@ -170,8 +179,9 @@ class _PdfStatementImportSheetState
       final summary = await ref
           .read(ledgerProvider.notifier)
           .importBankStatementTransactions(
-            parsed.transactions,
-            includeCredits: _includeCredits,
+            selected,
+            includeCredits: true,
+            creditBehavior: _creditBehavior,
           );
       if (!mounted) return;
 
@@ -474,16 +484,24 @@ class _PdfStatementImportSheetState
   }
 
   Widget _buildPreviewContent(PaperTokens t, PdfStatementParseResult result) {
+    final allTxns = result.transactions;
     final debits = result.debits;
     final credits = result.credits;
-    final visibleList =
-        _includeCredits ? result.transactions : debits;
-    final totalDebitPaise =
-        debits.fold<int>(0, (sum, item) => sum + item.amountPaise);
-    final totalCreditPaise =
-        credits.fold<int>(0, (sum, item) => sum + item.amountPaise);
+    final selectedDebitsCount = debits
+        .where((d) => _selectedFingerprints.contains(d.fingerprint))
+        .length;
+    final selectedCreditsCount = credits
+        .where((c) => _selectedFingerprints.contains(c.fingerprint))
+        .length;
+    final anyCreditSelected = selectedCreditsCount > 0;
+    final totalDebitPaise = debits
+        .where((d) => _selectedFingerprints.contains(d.fingerprint))
+        .fold<int>(0, (sum, item) => sum + item.amountPaise);
+    final totalCreditPaise = credits
+        .where((c) => _selectedFingerprints.contains(c.fingerprint))
+        .fold<int>(0, (sum, item) => sum + item.amountPaise);
 
-    final dates = result.transactions.map((e) => e.localDate).toList()..sort();
+    final dates = allTxns.map((e) => e.localDate).toList()..sort();
     final rangeText = dates.isNotEmpty
         ? '${DateFormat('d MMM').format(dates.first.dateTime)} – ${DateFormat('d MMM yyyy').format(dates.last.dateTime)}'
         : '';
@@ -507,7 +525,9 @@ class _PdfStatementImportSheetState
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    '${debits.length} spend${debits.length == 1 ? '' : 's'} detected',
+                    credits.isEmpty
+                        ? '$selectedDebitsCount spend${selectedDebitsCount == 1 ? '' : 's'} selected'
+                        : '$selectedDebitsCount spend${selectedDebitsCount == 1 ? '' : 's'} · $selectedCreditsCount credit${selectedCreditsCount == 1 ? '' : 's'}',
                     style: TypeScale.heading(t.ink).copyWith(fontSize: 15),
                   ),
                   Text(
@@ -518,10 +538,14 @@ class _PdfStatementImportSheetState
                   ),
                 ],
               ),
-              if (rangeText.isNotEmpty) ...[
+              if (rangeText.isNotEmpty || selectedCreditsCount > 0) ...[
                 const SizedBox(height: 2),
                 Text(
-                  rangeText,
+                  [
+                    if (rangeText.isNotEmpty) rangeText,
+                    if (selectedCreditsCount > 0)
+                      'Credits: ${Money.formatPaise(totalCreditPaise, withSign: true)}',
+                  ].join('  ·  '),
                   style: TypeScale.caption(t.inkSoft),
                 ),
               ],
@@ -537,112 +561,220 @@ class _PdfStatementImportSheetState
               side: BorderSide(color: t.rule),
             ),
             clipBehavior: Clip.antiAlias,
-            child: SwitchListTile(
-              dense: true,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-              title: Text(
-                'Include ${credits.length} incoming credit${credits.length == 1 ? '' : 's'} (${Money.formatPaise(totalCreditPaise)})',
-                style: TypeScale.body(t.ink).copyWith(fontSize: 13.5),
-              ),
-              subtitle: Text(
-                'Adds credits as refunds on their statement dates',
-                style: TypeScale.caption(t.inkSoft).copyWith(fontSize: 11.5),
-              ),
-              value: _includeCredits,
-              activeThumbColor: t.paper,
-              activeTrackColor: t.accent,
-              onChanged: (v) => setState(() => _includeCredits = v),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                  title: Text(
+                    'Include incoming credits (${credits.length})',
+                    style: TypeScale.body(t.ink).copyWith(fontSize: 13.5),
+                  ),
+                  subtitle: Text(
+                    anyCreditSelected
+                        ? (_creditBehavior == PdfCreditBehavior.refund
+                            ? 'Recorded as refunds offsetting spends'
+                            : 'Recorded as top-ups added to balance')
+                        : 'Credits unchecked — tap to include all',
+                    style: TypeScale.caption(t.inkSoft).copyWith(fontSize: 11.5),
+                  ),
+                  value: anyCreditSelected,
+                  activeThumbColor: t.paper,
+                  activeTrackColor: t.accent,
+                  onChanged: (v) {
+                    setState(() {
+                      for (final c in credits) {
+                        if (v) {
+                          _selectedFingerprints.add(c.fingerprint);
+                        } else {
+                          _selectedFingerprints.remove(c.fingerprint);
+                        }
+                      }
+                    });
+                  },
+                ),
+                if (anyCreditSelected) ...[
+                  const Hairline(),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                    child: Row(
+                      children: [
+                        Text(
+                          'Credit type:',
+                          style: TypeScale.caption(t.inkSoft),
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('Refund'),
+                          selected: _creditBehavior == PdfCreditBehavior.refund,
+                          selectedColor: t.accentTint,
+                          backgroundColor: t.card,
+                          labelStyle: TypeScale.caption(
+                            _creditBehavior == PdfCreditBehavior.refund
+                                ? t.accent
+                                : t.ink,
+                          ).copyWith(fontWeight: FontWeight.w600),
+                          side: BorderSide(
+                            color: _creditBehavior == PdfCreditBehavior.refund
+                                ? t.accent
+                                : t.rule,
+                          ),
+                          onSelected: (_) => setState(
+                            () => _creditBehavior = PdfCreditBehavior.refund,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('Top-Up'),
+                          selected: _creditBehavior == PdfCreditBehavior.topUp,
+                          selectedColor: t.accentTint,
+                          backgroundColor: t.card,
+                          labelStyle: TypeScale.caption(
+                            _creditBehavior == PdfCreditBehavior.topUp
+                                ? t.accent
+                                : t.ink,
+                          ).copyWith(fontWeight: FontWeight.w600),
+                          side: BorderSide(
+                            color: _creditBehavior == PdfCreditBehavior.topUp
+                                ? t.accent
+                                : t.rule,
+                          ),
+                          onSelected: (_) => setState(
+                            () => _creditBehavior = PdfCreditBehavior.topUp,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ],
         const SizedBox(height: Space.x3),
         Text(
-          'Preview (${visibleList.length} will be added directly on exact dates)',
+          'Tap any row to include or exclude (${_selectedFingerprints.length} of ${allTxns.length})',
           style: TypeScale.caption(t.inkSoft).copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: Space.x2),
-        Container(
-          constraints: const BoxConstraints(maxHeight: 230),
-          decoration: BoxDecoration(
-            color: t.paper,
+        Material(
+          color: t.paper,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(Space.controlRadius),
-            border: Border.all(color: t.rule),
+            side: BorderSide(color: t.rule),
           ),
-          child: visibleList.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.all(Space.x4),
-                  child: Text(
-                    'No debit spends found. Toggle credits above to import incoming transfers.',
-                    style: TypeScale.caption(t.inkSoft),
-                    textAlign: TextAlign.center,
-                  ),
-                )
-              : ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: visibleList.length,
-                  separatorBuilder: (_, _) => const Hairline(),
-                  itemBuilder: (ctx, i) {
-                    final item = visibleList[i];
-                    final dateStr =
-                        DateFormat('d MMM').format(item.localDate.dateTime);
-                    final hasRemark = item.note.isNotEmpty &&
-                        item.note != 'Bank Statement' &&
-                        item.note.toLowerCase() != item.merchant.toLowerCase();
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 9,
-                      ),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 48,
-                            child: Text(
-                              dateStr,
-                              style: TypeScale.caption(t.inkSoft),
+          clipBehavior: Clip.antiAlias,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 220),
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: allTxns.length,
+              separatorBuilder: (_, _) => const Hairline(),
+              itemBuilder: (ctx, i) {
+                final item = allTxns[i];
+                final isSelected = _selectedFingerprints.contains(item.fingerprint);
+                final dateStr =
+                    DateFormat('d MMM').format(item.localDate.dateTime);
+                final hasRemark = item.note.isNotEmpty &&
+                    item.note != 'Bank Statement' &&
+                    item.note.toLowerCase() != item.merchant.toLowerCase();
+                return InkWell(
+                  onTap: () {
+                    setState(() {
+                      if (isSelected) {
+                        _selectedFingerprints.remove(item.fingerprint);
+                      } else {
+                        _selectedFingerprints.add(item.fingerprint);
+                      }
+                    });
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: Checkbox(
+                            value: isSelected,
+                            activeColor: t.accent,
+                            checkColor: t.paper,
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            onChanged: (v) {
+                              setState(() {
+                                if (v == true) {
+                                  _selectedFingerprints.add(item.fingerprint);
+                                } else {
+                                  _selectedFingerprints.remove(item.fingerprint);
+                                }
+                              });
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 46,
+                          child: Text(
+                            dateStr,
+                            style: TypeScale.caption(
+                              isSelected ? t.inkSoft : t.inkSoft.withValues(alpha: 0.45),
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.merchant,
+                                style: TypeScale.body(
+                                  isSelected ? t.ink : t.inkSoft,
+                                ).copyWith(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  decoration: isSelected
+                                      ? null
+                                      : TextDecoration.lineThrough,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (hasRemark)
                                 Text(
-                                  item.merchant,
-                                  style: TypeScale.body(t.ink).copyWith(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  item.note,
+                                  style: TypeScale.caption(t.inkSoft)
+                                      .copyWith(fontSize: 11.5),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                if (hasRemark)
-                                  Text(
-                                    item.note,
-                                    style: TypeScale.caption(t.inkSoft)
-                                        .copyWith(fontSize: 11.5),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                              ],
-                            ),
+                            ],
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            Money.formatPaise(
-                              item.amountPaise,
-                              withSign: !item.isDebit,
-                            ),
-                            style: TypeScale.money(
-                              item.isDebit ? t.ink : t.accent,
-                              size: 14,
-                            ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          Money.formatPaise(
+                            item.amountPaise,
+                            withSign: !item.isDebit,
                           ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
+                          style: TypeScale.money(
+                            !isSelected
+                                ? t.inkSoft
+                                : (item.isDebit ? t.ink : t.accent),
+                            size: 14,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
         ),
         if (_errorText != null) ...[
           const SizedBox(height: Space.x3),
@@ -653,9 +785,14 @@ class _PdfStatementImportSheetState
   }
 
   Widget _buildPreviewActions(PaperTokens t, PdfStatementParseResult result) {
-    final visibleCount = _includeCredits
-        ? result.transactions.length
-        : result.debits.length;
+    final selected = result.transactions
+        .where((item) => _selectedFingerprints.contains(item.fingerprint))
+        .toList();
+    final hasCredits = selected.any((item) => !item.isDebit);
+    final count = selected.length;
+    final noun = hasCredits
+        ? (count == 1 ? 'Transaction' : 'Transactions')
+        : (count == 1 ? 'Spend' : 'Spends');
     return Row(
       children: [
         Expanded(
@@ -668,10 +805,8 @@ class _PdfStatementImportSheetState
         Expanded(
           flex: 2,
           child: PrimaryButton(
-            label: _isBusy
-                ? 'Importing…'
-                : 'Add $visibleCount ${visibleCount == 1 ? 'Spend' : (_includeCredits ? 'Transactions' : 'Spends')}',
-            onPressed: (_isBusy || visibleCount == 0) ? null : _confirmImport,
+            label: _isBusy ? 'Importing…' : 'Add $count $noun',
+            onPressed: (_isBusy || count == 0) ? null : _confirmImport,
           ),
         ),
       ],

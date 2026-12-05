@@ -524,11 +524,13 @@ class LedgerNotifier extends AsyncNotifier<Ledger> {
   /// Directly adds parsed bank statement transactions into spending on their exact dates.
   Future<PdfImportSummary> importBankStatementTransactions(
     List<PdfStatementTxn> items, {
-    bool includeCredits = false,
+    bool includeCredits = true,
+    PdfCreditBehavior creditBehavior = PdfCreditBehavior.refund,
   }) async {
     final summary = await _repo.importBankStatementTransactions(
       items,
       includeCredits: includeCredits,
+      creditBehavior: creditBehavior,
     );
     if (summary.importedCount > 0) {
       await _reload();

@@ -1710,7 +1710,8 @@ class PocketRepository {
   /// never creates duplicate spends.
   Future<PdfImportSummary> importBankStatementTransactions(
     List<PdfStatementTxn> items, {
-    bool includeCredits = false,
+    bool includeCredits = true,
+    PdfCreditBehavior creditBehavior = PdfCreditBehavior.refund,
   }) async {
     final targets = includeCredits
         ? items
@@ -1740,11 +1741,16 @@ class PocketRepository {
             ? alias.trim()
             : item.merchant.trim();
 
-        var catId = await getMerchantCategory(effectiveMerchant) ??
-            await getMerchantCategory(item.merchant) ??
-            item.suggestedCategoryId;
-        if (!validCatIds.contains(catId)) {
-          catId = validCatIds.contains('misc') ? 'misc' : _webCategories.first.id;
+        String catId;
+        if (!item.isDebit && creditBehavior == PdfCreditBehavior.topUp) {
+          catId = validCatIds.contains('income') ? 'income' : 'misc';
+        } else {
+          catId = await getMerchantCategory(effectiveMerchant) ??
+              await getMerchantCategory(item.merchant) ??
+              item.suggestedCategoryId;
+          if (!validCatIds.contains(catId)) {
+            catId = validCatIds.contains('misc') ? 'misc' : _webCategories.first.id;
+          }
         }
 
         final txnObj = Txn(
@@ -1823,40 +1829,45 @@ class PocketRepository {
             ? alias.trim()
             : item.merchant.trim();
 
-        String? catId;
-        final effClean = effectiveMerchant.toLowerCase();
-        if (effClean.isNotEmpty) {
-          final catRes = await txn.query(
-            'merchant_memory',
-            columns: ['category_id'],
-            where: 'merchant_clean = ?',
-            whereArgs: [effClean],
-            limit: 1,
-          );
-          if (catRes.isNotEmpty) {
-            catId = catRes.first['category_id'] as String?;
+        String resolvedCatId;
+        if (!item.isDebit && creditBehavior == PdfCreditBehavior.topUp) {
+          resolvedCatId = validCatIds.contains('income') ? 'income' : 'misc';
+        } else {
+          String? catId;
+          final effClean = effectiveMerchant.toLowerCase();
+          if (effClean.isNotEmpty) {
+            final catRes = await txn.query(
+              'merchant_memory',
+              columns: ['category_id'],
+              where: 'merchant_clean = ?',
+              whereArgs: [effClean],
+              limit: 1,
+            );
+            if (catRes.isNotEmpty) {
+              catId = catRes.first['category_id'] as String?;
+            }
           }
-        }
-        if ((catId == null || catId.isEmpty) && rawClean.isNotEmpty && rawClean != effClean) {
-          final rawCatRes = await txn.query(
-            'merchant_memory',
-            columns: ['category_id'],
-            where: 'merchant_clean = ?',
-            whereArgs: [rawClean],
-            limit: 1,
-          );
-          if (rawCatRes.isNotEmpty) {
-            catId = rawCatRes.first['category_id'] as String?;
+          if ((catId == null || catId.isEmpty) && rawClean.isNotEmpty && rawClean != effClean) {
+            final rawCatRes = await txn.query(
+              'merchant_memory',
+              columns: ['category_id'],
+              where: 'merchant_clean = ?',
+              whereArgs: [rawClean],
+              limit: 1,
+            );
+            if (rawCatRes.isNotEmpty) {
+              catId = rawCatRes.first['category_id'] as String?;
+            }
           }
-        }
 
-        var resolvedCatId = (catId != null && catId.isNotEmpty)
-            ? catId
-            : item.suggestedCategoryId;
-        if (!validCatIds.contains(resolvedCatId)) {
-          resolvedCatId = validCatIds.contains('misc')
-              ? 'misc'
-              : (validCatIds.isNotEmpty ? validCatIds.first : 'misc');
+          resolvedCatId = (catId != null && catId.isNotEmpty)
+              ? catId
+              : item.suggestedCategoryId;
+          if (!validCatIds.contains(resolvedCatId)) {
+            resolvedCatId = validCatIds.contains('misc')
+                ? 'misc'
+                : (validCatIds.isNotEmpty ? validCatIds.first : 'misc');
+          }
         }
 
         final txnObj = Txn(

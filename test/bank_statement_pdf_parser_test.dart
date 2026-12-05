@@ -500,24 +500,26 @@ void main() {
       await tester.tap(find.text('Unlock & Read'));
       await tester.pumpAndSettle();
 
-      // Preview screen shown with 2 spends and 1 credit
-      expect(find.text('2 spends detected'), findsOneWidget);
+      // Preview screen shown with 2 spends and 1 credit (all 3 checked by default)
+      expect(find.text('2 spends · 1 credit'), findsOneWidget);
       expect(find.text('Leela K'), findsOneWidget);
       expect(find.text('A Punit'), findsOneWidget);
-      expect(find.text('Add 2 Spends'), findsOneWidget);
+      expect(find.text('Parthsa'), findsOneWidget);
+      expect(find.text('Add 3 Transactions'), findsOneWidget);
 
-      await tester.tap(find.text('Add 2 Spends'));
+      await tester.tap(find.text('Add 3 Transactions'));
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 600));
 
       final ledger = await repo.load();
       expect(ledger.pendingInbox, isEmpty);
-      expect(ledger.transactions.length, 2);
+      expect(ledger.transactions.length, 3);
       expect(
         ledger.transactions.map((t) => (t.merchant, t.localDate)),
         containsAll([
           ('Leela K', const LocalDate(2026, 11, 6)),
           ('A Punit', const LocalDate(2026, 11, 8)),
+          ('Parthsa', const LocalDate(2026, 11, 8)),
         ]),
       );
     });

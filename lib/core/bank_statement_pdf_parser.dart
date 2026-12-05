@@ -11,6 +11,11 @@ enum PdfStatementLoadStatus {
   error,
 }
 
+enum PdfCreditBehavior {
+  refund,
+  topUp,
+}
+
 class PdfWordItem {
   const PdfWordItem({
     required this.pageIndex,
