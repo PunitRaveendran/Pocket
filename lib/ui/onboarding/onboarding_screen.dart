@@ -482,6 +482,27 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             ],
           ),
         ),
+        const SizedBox(height: Space.x3),
+        Container(
+          padding: const EdgeInsets.all(Space.x3),
+          decoration: BoxDecoration(
+            color: t.paper,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: t.rule),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.picture_as_pdf_outlined, size: 18, color: t.accent),
+              const SizedBox(width: Space.x2),
+              Expanded(
+                child: Text(
+                  'No bank SMS or email? You can import password-protected bank statement PDFs anytime from Today or Settings.',
+                  style: TypeScale.caption(t.inkSoft).copyWith(fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }

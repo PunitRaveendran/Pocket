@@ -7,6 +7,7 @@ import '../state/ledger.dart';
 import '../theme/app_theme.dart';
 import 'outings/outings_screen.dart';
 import 'settings/settings_screen.dart';
+import 'sheets/pdf_statement_import_sheet.dart';
 import 'sheets/pending_inbox_sheet.dart';
 import 'splits/splits_screen.dart';
 import 'today/today_screen.dart';
@@ -125,6 +126,15 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
                   ),
                 ),
               ),
+            ),
+          if (_index == 0)
+            IconButton(
+              tooltip: 'Import Statement PDF',
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                showPdfStatementImportSheet(context);
+              },
+              icon: Icon(Icons.upload_file_outlined, color: t.inkSoft, size: 21),
             ),
           if (_index != 3)
             IconButton(

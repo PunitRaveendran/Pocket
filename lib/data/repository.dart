@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/bank_statement_pdf_parser.dart';
 import '../core/dates.dart';
 import '../core/keystore_service.dart';
 import '../core/money.dart';
@@ -11,6 +12,18 @@ import 'database.dart';
 import 'models.dart';
 
 const _uuid = Uuid();
+
+class PdfImportSummary {
+  const PdfImportSummary({
+    required this.importedCount,
+    required this.skippedDuplicateCount,
+    required this.importedTxns,
+  });
+
+  final int importedCount;
+  final int skippedDuplicateCount;
+  final List<Txn> importedTxns;
+}
 
 class PocketRepository {
   PocketRepository(this._db, {this.inMemory = false});
@@ -1036,6 +1049,7 @@ class PocketRepository {
       _webTxns.clear();
       _webSplits.clear();
       _webDeductions.clear();
+      _webPendingInbox.clear();
       return;
     }
     await _db.wipe();
@@ -1687,6 +1701,203 @@ class PocketRepository {
       'pending_inbox',
       where: 'status = ?',
       whereArgs: ['pending'],
+    );
+  }
+
+  /// Directly imports parsed bank statement transactions into [txns] on their exact
+  /// statement dates without routing them through the Pending Inbox review queue.
+  /// Tracks a deduplication marker per statement row so re-uploading overlapping PDFs
+  /// never creates duplicate spends.
+  Future<PdfImportSummary> importBankStatementTransactions(
+    List<PdfStatementTxn> items, {
+    bool includeCredits = false,
+  }) async {
+    final targets = includeCredits
+        ? items
+        : items.where((i) => i.isDebit).toList();
+    if (targets.isEmpty) {
+      return const PdfImportSummary(
+        importedCount: 0,
+        skippedDuplicateCount: 0,
+        importedTxns: [],
+      );
+    }
+
+    if (_isInMemory) {
+      final validCatIds = _webCategories.map((c) => c.id).toSet();
+      final imported = <Txn>[];
+      var skipped = 0;
+
+      for (final item in targets) {
+        final msgId = 'pdf-${item.fingerprint}';
+        if (_webPendingInbox.any((p) => p.messageId == msgId)) {
+          skipped++;
+          continue;
+        }
+
+        final alias = await getMerchantAlias(item.merchant);
+        final effectiveMerchant = (alias != null && alias.trim().isNotEmpty)
+            ? alias.trim()
+            : item.merchant.trim();
+
+        var catId = await getMerchantCategory(effectiveMerchant) ??
+            await getMerchantCategory(item.merchant) ??
+            item.suggestedCategoryId;
+        if (!validCatIds.contains(catId)) {
+          catId = validCatIds.contains('misc') ? 'misc' : _webCategories.first.id;
+        }
+
+        final txnObj = Txn(
+          id: _uuid.v4(),
+          amountPaise: item.amountPaise,
+          direction: item.isDebit ? Direction.debit : Direction.credit,
+          occurredAtMs: item.occurredAt.millisecondsSinceEpoch,
+          localDate: item.localDate,
+          merchant: effectiveMerchant,
+          categoryId: catId,
+          bucket: Bucket.daily,
+          note: item.note.trim(),
+        );
+        _webTxns.insert(0, txnObj);
+        _webPendingInbox.add(
+          PendingTransaction(
+            id: _uuid.v4(),
+            amountPaise: item.amountPaise,
+            direction: txnObj.direction,
+            occurredAtMs: txnObj.occurredAtMs,
+            localDate: item.localDate,
+            merchant: effectiveMerchant,
+            suggestedCategoryId: catId,
+            rawSource: 'pdf_statement',
+            messageId: msgId,
+            status: InboxStatus.approved,
+          ),
+        );
+        imported.add(txnObj);
+      }
+
+      return PdfImportSummary(
+        importedCount: imported.length,
+        skippedDuplicateCount: skipped,
+        importedTxns: imported,
+      );
+    }
+
+    final db = await _db.db;
+    final imported = <Txn>[];
+    var skipped = 0;
+
+    await db.transaction((txn) async {
+      final catRows = await txn.query('categories', columns: ['id']);
+      final validCatIds = catRows.map((r) => r['id'] as String).toSet();
+
+      for (final item in targets) {
+        final msgId = 'pdf-${item.fingerprint}';
+        final existing = await txn.query(
+          'pending_inbox',
+          columns: ['id'],
+          where: 'message_id = ?',
+          whereArgs: [msgId],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          skipped++;
+          continue;
+        }
+
+        final rawClean = item.merchant.trim().toLowerCase();
+        String? alias;
+        if (rawClean.isNotEmpty) {
+          final aliasRes = await txn.query(
+            'merchant_aliases',
+            columns: ['display_name'],
+            where: 'raw_merchant_clean = ?',
+            whereArgs: [rawClean],
+            limit: 1,
+          );
+          if (aliasRes.isNotEmpty) {
+            alias = aliasRes.first['display_name'] as String?;
+          }
+        }
+        final effectiveMerchant = (alias != null && alias.trim().isNotEmpty)
+            ? alias.trim()
+            : item.merchant.trim();
+
+        String? catId;
+        final effClean = effectiveMerchant.toLowerCase();
+        if (effClean.isNotEmpty) {
+          final catRes = await txn.query(
+            'merchant_memory',
+            columns: ['category_id'],
+            where: 'merchant_clean = ?',
+            whereArgs: [effClean],
+            limit: 1,
+          );
+          if (catRes.isNotEmpty) {
+            catId = catRes.first['category_id'] as String?;
+          }
+        }
+        if ((catId == null || catId.isEmpty) && rawClean.isNotEmpty && rawClean != effClean) {
+          final rawCatRes = await txn.query(
+            'merchant_memory',
+            columns: ['category_id'],
+            where: 'merchant_clean = ?',
+            whereArgs: [rawClean],
+            limit: 1,
+          );
+          if (rawCatRes.isNotEmpty) {
+            catId = rawCatRes.first['category_id'] as String?;
+          }
+        }
+
+        var resolvedCatId = (catId != null && catId.isNotEmpty)
+            ? catId
+            : item.suggestedCategoryId;
+        if (!validCatIds.contains(resolvedCatId)) {
+          resolvedCatId = validCatIds.contains('misc')
+              ? 'misc'
+              : (validCatIds.isNotEmpty ? validCatIds.first : 'misc');
+        }
+
+        final txnObj = Txn(
+          id: _uuid.v4(),
+          amountPaise: item.amountPaise,
+          direction: item.isDebit ? Direction.debit : Direction.credit,
+          occurredAtMs: item.occurredAt.millisecondsSinceEpoch,
+          localDate: item.localDate,
+          merchant: effectiveMerchant,
+          categoryId: resolvedCatId,
+          bucket: Bucket.daily,
+          note: item.note.trim(),
+        );
+        await txn.insert('txns', _txnToRow(txnObj));
+
+        final marker = PendingTransaction(
+          id: _uuid.v4(),
+          amountPaise: item.amountPaise,
+          direction: txnObj.direction,
+          occurredAtMs: txnObj.occurredAtMs,
+          localDate: item.localDate,
+          merchant: effectiveMerchant,
+          suggestedCategoryId: resolvedCatId,
+          rawSource: 'pdf_statement',
+          messageId: msgId,
+          status: InboxStatus.approved,
+        );
+        await txn.insert(
+          'pending_inbox',
+          _pendingToRow(marker),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+
+        imported.add(txnObj);
+      }
+    });
+
+    return PdfImportSummary(
+      importedCount: imported.length,
+      skippedDuplicateCount: skipped,
+      importedTxns: imported,
     );
   }
 

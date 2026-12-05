@@ -20,6 +20,7 @@ import '../../theme/tokens.dart';
 import '../sheets/adjust_balance_sheet.dart';
 import '../insights/insights_screen.dart';
 import '../sheets/export_picker_sheet.dart';
+import '../sheets/pdf_statement_import_sheet.dart';
 import '../sheets/receipt_sheet.dart';
 import '../widgets/amount_pad.dart';
 import '../widgets/app_password_guide_sheet.dart';
@@ -576,6 +577,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ],
             ),
+          ),
+          const Hairline(indent: Space.margin),
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: Space.margin),
+            leading: Icon(Icons.picture_as_pdf_outlined, size: 20, color: t.accent),
+            title: Text('Import Bank Statement (PDF)', style: TypeScale.body(t.ink)),
+            subtitle: Text(
+              'No SMS or email? Unlock a bank statement PDF & add spends on exact dates',
+              style: TypeScale.caption(t.inkSoft),
+            ),
+            trailing: Icon(Icons.chevron_right_rounded, size: 20, color: t.inkSoft),
+            onTap: () => showPdfStatementImportSheet(context),
           ),
           const Hairline(indent: Space.margin),
 

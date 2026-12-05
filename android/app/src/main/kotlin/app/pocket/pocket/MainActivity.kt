@@ -1,6 +1,7 @@
 package app.pocket.pocket
 
 import android.Manifest
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -9,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Telephony
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -30,12 +32,15 @@ class MainActivity : FlutterFragmentActivity() {
     private val KEYSTORE_CHANNEL = "app.pocket.pocket/keystore"
     private val SMS_CHANNEL = "app.pocket.pocket/sms"
     private val PDF_CHANNEL = "app.pocket.pocket/pdf_export"
+    private val PDF_IMPORT_CHANNEL = "app.pocket.pocket/pdf_import"
     private val KEY_ALIAS = "pocket_credentials_key"
     private val ANDROID_KEYSTORE = "AndroidKeyStore"
     private val TRANSFORMATION = "AES/GCM/NoPadding"
     private val GCM_TAG_LENGTH = 128
     private val SMS_REQ_CODE = 2001
+    private val PDF_PICK_REQ_CODE = 2002
     private var pendingSmsPermissionResult: MethodChannel.Result? = null
+    private var pendingPdfPickResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -184,6 +189,32 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // PDF Statement Import Channel
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PDF_IMPORT_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "pickPdfFile" -> {
+                    if (pendingPdfPickResult != null) {
+                        result.error("PICK_IN_PROGRESS", "A file picker is already open", null)
+                        return@setMethodCallHandler
+                    }
+                    pendingPdfPickResult = result
+                    try {
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/pdf"
+                            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf"))
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, PDF_PICK_REQ_CODE)
+                    } catch (e: Exception) {
+                        pendingPdfPickResult = null
+                        result.error("PDF_PICK_ERROR", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
     }
 
     private fun saveFileToDownloads(bytes: ByteArray, filename: String, mimeType: String): Map<String, Any> {
@@ -276,6 +307,53 @@ class MainActivity : FlutterFragmentActivity() {
             pendingSmsPermissionResult?.success(granted)
             pendingSmsPermissionResult = null
         }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PDF_PICK_REQ_CODE) {
+            val pending = pendingPdfPickResult
+            pendingPdfPickResult = null
+            if (pending == null) return
+
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                pending.success(null)
+                return
+            }
+
+            try {
+                val uri = data.data!!
+                val payload = readPdfMetadataAndBytes(uri)
+                pending.success(payload)
+            } catch (e: Exception) {
+                pending.error("PDF_READ_ERROR", e.message, null)
+            }
+        }
+    }
+
+    private fun readPdfMetadataAndBytes(uri: Uri): Map<String, Any> {
+        var displayName = "statement.pdf"
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) {
+                    val name = cursor.getString(idx)
+                    if (!name.isNullOrBlank()) {
+                        displayName = name
+                    }
+                }
+            }
+        }
+        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw Exception("Unable to read selected PDF file")
+        if (bytes.isEmpty()) {
+            throw Exception("Selected PDF file is empty")
+        }
+        return mapOf(
+            "filename" to displayName,
+            "bytes" to bytes
+        )
     }
 
     private fun queryInboxSms(sinceMs: Long, limit: Int): List<Map<String, Any>> {

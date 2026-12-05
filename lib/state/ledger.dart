@@ -2,8 +2,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/bank_statement_pdf_parser.dart';
 import '../core/dates.dart';
 import '../core/glance_widget.dart';
+import '../core/pdf_statement_service.dart';
 import '../core/slice_email_sync.dart';
 import '../core/sms_sync_service.dart';
 import '../data/database.dart';
@@ -23,6 +25,10 @@ final emailSyncServiceProvider = Provider<BankEmailSyncService>(
 
 final smsSyncServiceProvider = Provider<SmsSyncService>(
   (ref) => const SmsSyncService(),
+);
+
+final pdfStatementServiceProvider = Provider<PdfStatementService>(
+  (ref) => const PdfStatementService(),
 );
 
 final ledgerProvider = AsyncNotifierProvider<LedgerNotifier, Ledger>(LedgerNotifier.new);
@@ -513,6 +519,21 @@ class LedgerNotifier extends AsyncNotifier<Ledger> {
       unawaited(archiveProcessedEmail(pendingItem.messageId));
     }
     await _reload();
+  }
+
+  /// Directly adds parsed bank statement transactions into spending on their exact dates.
+  Future<PdfImportSummary> importBankStatementTransactions(
+    List<PdfStatementTxn> items, {
+    bool includeCredits = false,
+  }) async {
+    final summary = await _repo.importBankStatementTransactions(
+      items,
+      includeCredits: includeCredits,
+    );
+    if (summary.importedCount > 0) {
+      await _reload();
+    }
+    return summary;
   }
 
   /// Non-blocking background worker to organize and label processed bank/Slice transaction emails in Gmail.

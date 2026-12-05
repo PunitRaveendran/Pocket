@@ -313,6 +313,7 @@ class PocketDatabase {
       await txn.delete('fixed_deductions');
       await txn.delete('friend_splits');
       await txn.delete('friends');
+      await txn.delete('pending_inbox');
       await txn.delete('txns');
       await txn.delete('outings');
       await txn.delete('categories');
