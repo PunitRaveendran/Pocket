@@ -1,7 +1,7 @@
 name: pocket
 description: A student daily ledger. Monthly stipend into a daily allowance, with outings kept extra.
 publish_to: "none"
-version: 1.0.5+15007
+version: 1.0.6+17006
 
 environment:
   sdk: ^3.13.7

@@ -103,12 +103,12 @@ class BankStatementPdfParser {
   static final _amountRegex = RegExp(r'^[\d,]+\.\d{1,2}$');
 
   static final _sbiUpiDescRegex = RegExp(
-    r'(?:TO|BY)\s+TRANSFER[-\s]+UPI/(DR|CR)/(\d{6,20})/([^/]+)/([^/]*)/([^/]*)/?(.*)',
+    r'(?:TO|BY)\s+TRANSFER[-\s]+UPI/(DR|CR)/(\d{6,20})/([^/]+)(?:/([^/]*))?(?:/([^/]*))?(?:/(.*))?',
     caseSensitive: false,
   );
 
   static final _genericUpiSlashRegex = RegExp(
-    r'UPI/(DR|CR)/(\d{6,20})/([^/]+)/([^/]*)/([^/]*)/?(.*)',
+    r'UPI/(DR|CR)/(\d{6,20})/([^/]+)(?:/([^/]*))?(?:/([^/]*))?(?:/(.*))?',
     caseSensitive: false,
   );
 
@@ -1288,10 +1288,12 @@ class _RawRowBuilder {
       final startsWithConnector = lineText.startsWith('/') || lineText.startsWith('-');
       final stoppedBeforeEdge =
           descMaxRight > 0 && (descMaxRight - prevRight) > (avgCharWidth * 1.1);
+      final singleInitialWrap = RegExp(r'[A-Za-z]{2,}$').hasMatch(prevText) &&
+          RegExp(r'^[A-Za-z]\s+/').hasMatch(lineText);
 
       if (endsWithConnector || startsWithConnector) {
         buf.write(lineText);
-      } else if (prevTrailingSpace || stoppedBeforeEdge) {
+      } else if (prevTrailingSpace || stoppedBeforeEdge || singleInitialWrap) {
         buf.write(' ');
         buf.write(lineText);
       } else {

@@ -283,12 +283,35 @@ class _PdfStatementImportSheetState
                 ),
               ),
               const Hairline(),
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(Space.margin),
-                  child: _buildBody(t),
+              if (_isPreviewReady) ...[
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(
+                      Space.margin,
+                      Space.margin,
+                      Space.margin,
+                      Space.x3,
+                    ),
+                    child: _buildPreviewContent(t, _parseResult!),
+                  ),
                 ),
-              ),
+                const Hairline(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    Space.margin,
+                    Space.x3,
+                    Space.margin,
+                    Space.x4,
+                  ),
+                  child: _buildPreviewActions(t, _parseResult!),
+                ),
+              ] else
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(Space.margin),
+                    child: _buildBody(t),
+                  ),
+                ),
             ],
           ),
         ),
@@ -296,17 +319,19 @@ class _PdfStatementImportSheetState
     );
   }
 
+  bool get _isPreviewReady =>
+      _pickedFile != null &&
+      !_needsPassword &&
+      _parseResult != null &&
+      _parseResult!.status == PdfStatementLoadStatus.success &&
+      _parseResult!.transactions.isNotEmpty;
+
   Widget _buildBody(PaperTokens t) {
     if (_pickedFile == null) {
       return _buildPickStep(t);
     }
     if (_needsPassword) {
       return _buildPasswordStep(t);
-    }
-    if (_parseResult != null &&
-        _parseResult!.status == PdfStatementLoadStatus.success &&
-        _parseResult!.transactions.isNotEmpty) {
-      return _buildPreviewStep(t, _parseResult!);
     }
     return _buildErrorOrEmptyStep(t);
   }
@@ -448,7 +473,7 @@ class _PdfStatementImportSheetState
     );
   }
 
-  Widget _buildPreviewStep(PaperTokens t, PdfStatementParseResult result) {
+  Widget _buildPreviewContent(PaperTokens t, PdfStatementParseResult result) {
     final debits = result.debits;
     final credits = result.credits;
     final visibleList =
@@ -505,12 +530,13 @@ class _PdfStatementImportSheetState
         ),
         if (credits.isNotEmpty) ...[
           const SizedBox(height: Space.x2),
-          Container(
-            decoration: BoxDecoration(
-              color: t.paper,
+          Material(
+            color: t.paper,
+            shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(Space.controlRadius),
-              border: Border.all(color: t.rule),
+              side: BorderSide(color: t.rule),
             ),
+            clipBehavior: Clip.antiAlias,
             child: SwitchListTile(
               dense: true,
               contentPadding: const EdgeInsets.symmetric(horizontal: 12),
@@ -622,27 +648,31 @@ class _PdfStatementImportSheetState
           const SizedBox(height: Space.x3),
           _buildErrorBanner(t, _errorText!),
         ],
-        const SizedBox(height: Space.x4),
-        Row(
-          children: [
-            Expanded(
-              child: GhostButton(
-                label: Copy.cancel,
-                onPressed: _isBusy ? null : () => Navigator.pop(context),
-              ),
-            ),
-            const SizedBox(width: Space.x3),
-            Expanded(
-              flex: 2,
-              child: PrimaryButton(
-                label: _isBusy
-                    ? 'Importing…'
-                    : 'Add ${visibleList.length} ${visibleList.length == 1 ? 'Spend' : (_includeCredits ? 'Transactions' : 'Spends')}',
-                onPressed:
-                    (_isBusy || visibleList.isEmpty) ? null : _confirmImport,
-              ),
-            ),
-          ],
+      ],
+    );
+  }
+
+  Widget _buildPreviewActions(PaperTokens t, PdfStatementParseResult result) {
+    final visibleCount = _includeCredits
+        ? result.transactions.length
+        : result.debits.length;
+    return Row(
+      children: [
+        Expanded(
+          child: GhostButton(
+            label: Copy.cancel,
+            onPressed: _isBusy ? null : () => Navigator.pop(context),
+          ),
+        ),
+        const SizedBox(width: Space.x3),
+        Expanded(
+          flex: 2,
+          child: PrimaryButton(
+            label: _isBusy
+                ? 'Importing…'
+                : 'Add $visibleCount ${visibleCount == 1 ? 'Spend' : (_includeCredits ? 'Transactions' : 'Spends')}',
+            onPressed: (_isBusy || visibleCount == 0) ? null : _confirmImport,
+          ),
         ),
       ],
     );

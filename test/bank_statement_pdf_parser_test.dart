@@ -7,7 +7,6 @@ import 'package:pocket/core/bank_statement_pdf_parser.dart';
 import 'package:pocket/core/dates.dart';
 import 'package:pocket/core/pdf_statement_service.dart';
 import 'package:pocket/data/database.dart';
-import 'package:pocket/data/models.dart';
 import 'package:pocket/data/repository.dart';
 import 'package:pocket/state/ledger.dart';
 import 'package:pocket/theme/app_theme.dart';
@@ -230,43 +229,43 @@ Future<Uint8List> _createEncryptedSbiSamplePdf({required String password}) async
   final font = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 9);
   final brush = sf.PdfSolidBrush(sf.PdfColor(0, 0, 0));
 
-  void draw(double x, double y, String text) {
+  void draw(double x, double y, String text, {double width = 170}) {
     page.graphics.drawString(
       text,
       font,
       brush: brush,
-      bounds: Rect.fromLTWH(x, y, 220, 16),
+      bounds: Rect.fromLTWH(x, y, width, 45),
     );
   }
 
-  draw(30, 30, 'Account Statement from 4 Nov 2026 to 30 Nov 2026');
-  draw(30, 48, 'Balance as on 4 Nov 2026 : 16,902.73');
+  draw(30, 30, 'Account Statement from 4 Nov 2026 to 30 Nov 2026', width: 320);
+  draw(30, 48, 'Balance as on 4 Nov 2026 : 16,902.73', width: 320);
 
-  draw(30, 75, 'Txn Date');
-  draw(95, 75, 'Value Date');
-  draw(160, 75, 'Description');
-  draw(340, 75, 'Ref No.');
-  draw(395, 75, 'Debit');
-  draw(450, 75, 'Credit');
-  draw(510, 75, 'Balance');
+  draw(30, 75, 'Txn Date', width: 60);
+  draw(95, 75, 'Value Date', width: 60);
+  draw(160, 75, 'Description', width: 170);
+  draw(340, 75, 'Ref No.', width: 50);
+  draw(395, 75, 'Debit', width: 50);
+  draw(450, 75, 'Credit', width: 50);
+  draw(510, 75, 'Balance', width: 70);
 
-  draw(30, 100, '6 Nov 2026');
-  draw(95, 100, '6 Nov 2026');
-  draw(160, 100, 'TO TRANSFER-UPI/DR/631093727539/LEELA K/CIUB/eze/dairy-');
-  draw(395, 100, '20.00');
-  draw(510, 100, '16,882.73');
+  draw(30, 100, '6 Nov 2026', width: 60);
+  draw(95, 100, '6 Nov 2026', width: 60);
+  draw(160, 100, 'TO TRANSFER-\nUPI/DR/631093727539/LEELA \nK /CIUB/eze0331378/dairy-', width: 175);
+  draw(395, 100, '20.00', width: 50);
+  draw(510, 100, '16,882.73', width: 70);
 
-  draw(30, 125, '8 Nov 2026');
-  draw(95, 125, '8 Nov 2026');
-  draw(160, 125, 'TO TRANSFER-UPI/DR/631297962668/A PUNIT/HDFC/punit/kombu-');
-  draw(395, 125, '76.00');
-  draw(510, 125, '16,806.73');
+  draw(30, 140, '8 Nov 2026', width: 60);
+  draw(95, 140, '8 Nov 2026', width: 60);
+  draw(160, 140, 'TO TRANSFER-\nUPI/DR/631297962668/A\nPUNIT/HDFC/punit/kombu-', width: 175);
+  draw(395, 140, '76.00', width: 50);
+  draw(510, 140, '16,806.73', width: 70);
 
-  draw(30, 150, '8 Nov 2026');
-  draw(95, 150, '8 Nov 2026');
-  draw(160, 150, 'BY TRANSFER-UPI/CR/631216838737/PARTHSA/SBIN/parth/chips-');
-  draw(450, 150, '45.00');
-  draw(510, 150, '16,851.73');
+  draw(30, 180, '8 Nov 2026', width: 60);
+  draw(95, 180, '8 Nov 2026', width: 60);
+  draw(160, 180, 'BY TRANSFER-\nUPI/CR/631216838737/PARTH\nSA/SBIN/parth/chips-', width: 175);
+  draw(450, 180, '45.00', width: 50);
+  draw(510, 180, '16,851.73', width: 70);
 
   doc.security.algorithm = sf.PdfEncryptionAlgorithm.aesx128Bit;
   doc.security.userPassword = password;
@@ -400,35 +399,51 @@ void main() {
     test('Imports spends directly into transactions on exact dates, bypassing pending inbox', () async {
       final repo = PocketRepository(PocketDatabase.instance, inMemory: true);
       await repo.wipe();
-      await repo.saveMerchantAlias('A Punit', 'Punit');
+      await repo.saveMerchantAlias('Aliased Shop Raw', 'Campus Store');
 
       final parsed = BankStatementPdfParser.parseWords(_buildSbiMockWords());
+      final customAliased = PdfStatementTxn(
+        amountPaise: 5000,
+        isDebit: true,
+        localDate: const LocalDate(2026, 11, 10),
+        occurredAt: DateTime(2026, 11, 10, 12, 0),
+        merchant: 'Aliased Shop Raw',
+        note: 'stationery',
+        suggestedCategoryId: 'study',
+        rawDescription: 'TO TRANSFER-UPI/DR/999999999999/ALIASED SHOP RAW',
+        fingerprint: 'utr:999999999999:d:5000',
+      );
+
       final summary = await repo.importBankStatementTransactions(
-        parsed.transactions,
+        [...parsed.transactions, customAliased],
         includeCredits: false,
       );
 
-      expect(summary.importedCount, 9);
+      expect(summary.importedCount, 10);
       expect(summary.skippedDuplicateCount, 0);
 
       final ledger = await repo.load();
       // Pending inbox remains completely empty (Recent Transactions not touched)
       expect(ledger.pendingInbox, isEmpty);
-      expect(ledger.transactions.length, 9);
+      expect(ledger.transactions.length, 10);
 
       // Verify exact dates & occurredAt alignment + learned merchant alias
-      final punitTxn = ledger.transactions.firstWhere((t) => t.merchant == 'Punit');
+      final punitTxn = ledger.transactions.firstWhere((t) => t.merchant == 'A Punit');
       expect(punitTxn.localDate, const LocalDate(2026, 11, 8));
       expect(LocalDate.fromDateTime(punitTxn.occurredAt), const LocalDate(2026, 11, 8));
       expect(punitTxn.amountPaise, 7600);
 
+      final aliasedTxn = ledger.transactions.firstWhere((t) => t.merchant == 'Campus Store');
+      expect(aliasedTxn.localDate, const LocalDate(2026, 11, 10));
+      expect(aliasedTxn.categoryId, 'study');
+
       // Re-importing the exact same statement skips duplicates cleanly
       final secondImport = await repo.importBankStatementTransactions(
-        parsed.transactions,
+        [...parsed.transactions, customAliased],
         includeCredits: false,
       );
       expect(secondImport.importedCount, 0);
-      expect(secondImport.skippedDuplicateCount, 9);
+      expect(secondImport.skippedDuplicateCount, 10);
     });
   });
 
@@ -493,6 +508,7 @@ void main() {
 
       await tester.tap(find.text('Add 2 Spends'));
       await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 600));
 
       final ledger = await repo.load();
       expect(ledger.pendingInbox, isEmpty);
