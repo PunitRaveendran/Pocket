@@ -19,6 +19,7 @@ import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../sheets/adjust_balance_sheet.dart';
 import '../insights/insights_screen.dart';
+import '../sheets/database_explorer_sheet.dart';
 import '../sheets/export_picker_sheet.dart';
 import '../sheets/pdf_statement_import_sheet.dart';
 import '../sheets/receipt_sheet.dart';
@@ -591,6 +592,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             onTap: () => showPdfStatementImportSheet(context),
           ),
           const Hairline(indent: Space.margin),
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: Space.margin),
+            leading: Icon(Icons.storage_outlined, size: 20, color: t.inkSoft),
+            title: Text('View & Manage Database', style: TypeScale.body(t.ink)),
+            subtitle: Text(
+              'Inspect imported data, search all records, edit or remove items',
+              style: TypeScale.caption(t.inkSoft),
+            ),
+            trailing: Icon(Icons.chevron_right_rounded, size: 20, color: t.inkSoft),
+            onTap: () => showDatabaseExplorerSheet(context),
+          ),
+          const Hairline(indent: Space.margin),
 
           const SizedBox(height: Space.x3),
           // Section 3: Categories & Customization (Collapsible)
@@ -758,6 +771,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   title: Text('Export Summary PDF', style: TypeScale.body(t.ink)),
                   subtitle: Text('Choose any month & download PDF or Excel', style: TypeScale.caption(t.inkSoft)),
                   onTap: () => _exportSummaryPdf(context, ledger),
+                ),
+                ListTile(
+                  contentPadding: const EdgeInsets.only(left: Space.margin + 32, right: Space.margin),
+                  leading: Icon(Icons.storage_outlined, size: 18, color: t.inkSoft),
+                  title: Text('Inspect Local Database', style: TypeScale.body(t.ink)),
+                  subtitle: Text('Browse SQLite tables, view PDF imports, and remove data', style: TypeScale.caption(t.inkSoft)),
+                  onTap: () => showDatabaseExplorerSheet(context),
                 ),
                 ListTile(
                   contentPadding: const EdgeInsets.only(left: Space.margin + 32, right: Space.margin),

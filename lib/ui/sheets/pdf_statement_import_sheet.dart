@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/bank_statement_pdf_parser.dart';
+import '../../core/dates.dart';
 import '../../core/money.dart';
 import '../../core/pdf_statement_service.dart';
 import '../../l10n/copy.dart';
@@ -185,11 +186,21 @@ class _PdfStatementImportSheetState
           );
       if (!mounted) return;
 
+      final importedDates = summary.importedTxns.map((t) => t.localDate).toList()
+        ..sort();
+      final jumpCandidates = importedDates.isNotEmpty
+          ? importedDates
+          : (selected.map((t) => t.localDate).toList()..sort());
+      if (jumpCandidates.isNotEmpty) {
+        final today = LocalDate.today();
+        final jumpDate =
+            jumpCandidates.contains(today) ? today : jumpCandidates.last;
+        ref.read(todayDateJumpProvider.notifier).state = jumpDate;
+      }
+
       HapticFeedback.mediumImpact();
       Navigator.pop(context);
 
-      final importedDates = summary.importedTxns.map((t) => t.localDate).toList()
-        ..sort();
       final dateSuffix = importedDates.isEmpty
           ? ''
           : importedDates.first == importedDates.last

@@ -75,12 +75,40 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
 
   bool get _isToday => _selectedDate == LocalDate.today();
 
+  Future<void> _pickDate() async {
+    final today = LocalDate.today();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate.isAfter(today)
+          ? today.dateTime
+          : _selectedDate.dateTime,
+      firstDate: DateTime(2020, 1, 1),
+      lastDate: today.dateTime,
+    );
+    if (picked != null && mounted) {
+      HapticFeedback.selectionClick();
+      setState(() => _selectedDate = LocalDate.fromDateTime(picked));
+    }
+  }
+
   @override
   bool get wantKeepAlive => true;
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    ref.listen<LocalDate?>(todayDateJumpProvider, (_, next) {
+      if (next != null) {
+        if (mounted) {
+          setState(() => _selectedDate = next);
+        }
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ref.read(todayDateJumpProvider.notifier).state = null;
+          }
+        });
+      }
+    });
     final t = TokenScope.of(context);
     final async = ref.watch(
       ledgerProvider.select(
@@ -323,22 +351,65 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with AutomaticKeepAli
                         ),
                         const SizedBox(width: Space.x1),
                         Expanded(
-                          child: Text(
-                            isMonthly
-                                ? (cycle.contains(LocalDate.today())
-                                    ? 'This Month (${DateFormat('d MMM').format(cycle.start.dateTime)} – ${DateFormat('d MMM').format(cycle.endInclusive.dateTime)})'
-                                    : '${DateFormat('MMM yyyy').format(cycle.start.dateTime)} (${DateFormat('d MMM').format(cycle.start.dateTime)} – ${DateFormat('d MMM').format(cycle.endInclusive.dateTime)})')
-                                : (isWeekly && weekBudget != null
-                                    ? (weekBudget.contains(LocalDate.today())
-                                        ? 'This Week (${DateFormat('d MMM').format(weekBudget.startDate.dateTime)} – ${DateFormat('d MMM').format(weekBudget.endDate.dateTime)})'
-                                        : 'Week ${weekBudget.weekNumber} (${DateFormat('d MMM').format(weekBudget.startDate.dateTime)} – ${DateFormat('d MMM').format(weekBudget.endDate.dateTime)})')
-                                    : (_isToday
-                                        ? 'Today, ${DateFormat('d MMM').format(_selectedDate.dateTime)}'
-                                        : DateFormat('EEE, d MMM').format(_selectedDate.dateTime))),
-                            style: TypeScale.caption(t.inkSoft).copyWith(fontWeight: FontWeight.w600),
-                            overflow: TextOverflow.ellipsis,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(Space.cardRadius),
+                            onTap: _pickDate,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      isMonthly
+                                          ? (cycle.contains(LocalDate.today())
+                                              ? 'This Month (${DateFormat('d MMM').format(cycle.start.dateTime)} – ${DateFormat('d MMM').format(cycle.endInclusive.dateTime)})'
+                                              : '${DateFormat('MMM yyyy').format(cycle.start.dateTime)} (${DateFormat('d MMM').format(cycle.start.dateTime)} – ${DateFormat('d MMM').format(cycle.endInclusive.dateTime)})')
+                                          : (isWeekly && weekBudget != null
+                                              ? (weekBudget.contains(LocalDate.today())
+                                                  ? 'This Week (${DateFormat('d MMM').format(weekBudget.startDate.dateTime)} – ${DateFormat('d MMM').format(weekBudget.endDate.dateTime)})'
+                                                  : 'Week ${weekBudget.weekNumber} (${DateFormat('d MMM').format(weekBudget.startDate.dateTime)} – ${DateFormat('d MMM').format(weekBudget.endDate.dateTime)})')
+                                              : (_isToday
+                                                  ? 'Today, ${DateFormat('d MMM').format(_selectedDate.dateTime)}'
+                                                  : DateFormat(
+                                                      _selectedDate.year == LocalDate.today().year
+                                                          ? 'EEE, d MMM'
+                                                          : 'EEE, d MMM yyyy',
+                                                    ).format(_selectedDate.dateTime))),
+                                      style: TypeScale.caption(t.inkSoft).copyWith(fontWeight: FontWeight.w600),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Icon(Icons.calendar_today_outlined, size: 12, color: t.inkSoft),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
+                        if (!_isToday) ...[
+                          const SizedBox(width: 4),
+                          GestureDetector(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _selectedDate = LocalDate.today());
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: t.accent.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                'Today',
+                                style: TypeScale.caption(t.accent).copyWith(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                         const SizedBox(width: Space.x1),
                         IconButton(
                           padding: EdgeInsets.zero,

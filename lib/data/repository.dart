@@ -556,17 +556,226 @@ class PocketRepository {
 
   Future<void> softDeleteTxn(String id) async {
     if (_isInMemory) {
+      final removed = _webTxns.where((t) => t.id == id).toList();
       _webTxns.removeWhere((t) => t.id == id);
+      _webPendingInbox.removeWhere((p) => p.rawSource == 'pdf_statement' && p.id == id);
+      for (final r in removed) {
+        _webPendingInbox.removeWhere(
+          (p) =>
+              p.rawSource == 'pdf_statement' &&
+              p.occurredAtMs == r.occurredAtMs &&
+              p.amountPaise == r.amountPaise &&
+              p.localDate == r.localDate,
+        );
+      }
       return;
     }
 
     final db = await _db.db;
-    await db.update(
-      'txns',
-      {'deleted_at': DateTime.now().millisecondsSinceEpoch},
-      where: 'id = ?',
-      whereArgs: [id],
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'txns',
+        columns: ['occurred_at', 'amount_paise', 'local_date'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      await txn.update(
+        'txns',
+        {'deleted_at': DateTime.now().millisecondsSinceEpoch},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await txn.delete(
+        'pending_inbox',
+        where: 'id = ? AND raw_source = ?',
+        whereArgs: [id, 'pdf_statement'],
+      );
+      if (rows.isNotEmpty) {
+        final r = rows.first;
+        await txn.delete(
+          'pending_inbox',
+          where: 'raw_source = ? AND occurred_at = ? AND amount_paise = ? AND local_date = ?',
+          whereArgs: [
+            'pdf_statement',
+            r['occurred_at'],
+            r['amount_paise'],
+            r['local_date'],
+          ],
+        );
+      }
+    });
+  }
+
+  Future<void> deleteTransactionsByIds(List<String> ids) async {
+    if (ids.isEmpty) return;
+    if (_isInMemory) {
+      final idSet = ids.toSet();
+      final removed = _webTxns.where((t) => idSet.contains(t.id)).toList();
+      _webTxns.removeWhere((t) => idSet.contains(t.id));
+      _webPendingInbox.removeWhere(
+        (p) => p.rawSource == 'pdf_statement' && idSet.contains(p.id),
+      );
+      for (final r in removed) {
+        _webPendingInbox.removeWhere(
+          (p) =>
+              p.rawSource == 'pdf_statement' &&
+              p.occurredAtMs == r.occurredAtMs &&
+              p.amountPaise == r.amountPaise &&
+              p.localDate == r.localDate,
+        );
+      }
+      return;
+    }
+
+    final db = await _db.db;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.transaction((txn) async {
+      for (final id in ids) {
+        final rows = await txn.query(
+          'txns',
+          columns: ['occurred_at', 'amount_paise', 'local_date'],
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        await txn.update(
+          'txns',
+          {'deleted_at': now},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        await txn.delete(
+          'pending_inbox',
+          where: 'id = ? AND raw_source = ?',
+          whereArgs: [id, 'pdf_statement'],
+        );
+        if (rows.isNotEmpty) {
+          final r = rows.first;
+          await txn.delete(
+            'pending_inbox',
+            where: 'raw_source = ? AND occurred_at = ? AND amount_paise = ? AND local_date = ?',
+            whereArgs: [
+              'pdf_statement',
+              r['occurred_at'],
+              r['amount_paise'],
+              r['local_date'],
+            ],
+          );
+        }
+      }
+    });
+  }
+
+  /// Returns IDs of active transactions that originated from a PDF bank statement import.
+  Future<Set<String>> getPdfImportedTxnIds() async {
+    if (_isInMemory) {
+      final markers = _webPendingInbox.where((p) => p.rawSource == 'pdf_statement').toList();
+      final result = <String>{};
+      for (final t in _webTxns) {
+        final matched = markers.any(
+          (m) =>
+              m.id == t.id ||
+              (m.occurredAtMs == t.occurredAtMs &&
+                  m.amountPaise == t.amountPaise &&
+                  m.localDate == t.localDate),
+        );
+        if (matched) result.add(t.id);
+      }
+      return result;
+    }
+
+    final db = await _db.db;
+    final markerRows = await db.query(
+      'pending_inbox',
+      columns: ['id', 'occurred_at', 'amount_paise', 'local_date'],
+      where: 'raw_source = ?',
+      whereArgs: ['pdf_statement'],
     );
+    if (markerRows.isEmpty) return const {};
+
+    final markerIds = markerRows.map((m) => m['id'] as String).toSet();
+    final markerKeys = markerRows
+        .map((m) => '${m['occurred_at']}_${m['amount_paise']}_${m['local_date']}')
+        .toSet();
+
+    final txnRows = await db.query(
+      'txns',
+      columns: ['id', 'occurred_at', 'amount_paise', 'local_date'],
+      where: 'deleted_at IS NULL',
+    );
+    final result = <String>{};
+    for (final r in txnRows) {
+      final id = r['id'] as String;
+      final key = '${r['occurred_at']}_${r['amount_paise']}_${r['local_date']}';
+      if (markerIds.contains(id) || markerKeys.contains(key)) {
+        result.add(id);
+      }
+    }
+    return result;
+  }
+
+  /// Removes all transactions imported via PDF statements and clears their dedup markers.
+  Future<int> clearPdfImportedTransactions() async {
+    final ids = await getPdfImportedTxnIds();
+    if (_isInMemory) {
+      _webTxns.removeWhere((t) => ids.contains(t.id));
+      _webPendingInbox.removeWhere((p) => p.rawSource == 'pdf_statement');
+      return ids.length;
+    }
+
+    final db = await _db.db;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.transaction((txn) async {
+      for (final id in ids) {
+        await txn.update(
+          'txns',
+          {'deleted_at': now},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
+      await txn.delete(
+        'pending_inbox',
+        where: 'raw_source = ?',
+        whereArgs: ['pdf_statement'],
+      );
+    });
+    return ids.length;
+  }
+
+  /// Returns live row counts across the SQLite database tables for inspection.
+  Future<Map<String, int>> getDatabaseTableSummary() async {
+    if (_isInMemory) {
+      return {
+        'Transactions (active)': _webTxns.length,
+        'Transactions (deleted)': 0,
+        'PDF import markers': _webPendingInbox.where((p) => p.rawSource == 'pdf_statement').length,
+        'Pending inbox': _webPendingInbox.where((p) => p.status == InboxStatus.pending).length,
+        'Outings': _webOutings.length,
+        'Friend splits': _webSplits.length,
+        'Categories': _webCategories.length,
+        'Merchant aliases': _webMerchantAliases.length,
+        'Saved friends': _webFriends.length,
+      };
+    }
+
+    final db = await _db.db;
+    Future<int> count(String sql, [List<Object?>? args]) async =>
+        Sqflite.firstIntValue(await db.rawQuery(sql, args)) ?? 0;
+
+    return {
+      'Transactions (active)': await count('SELECT COUNT(*) FROM txns WHERE deleted_at IS NULL'),
+      'Transactions (deleted)': await count('SELECT COUNT(*) FROM txns WHERE deleted_at IS NOT NULL'),
+      'PDF import markers': await count("SELECT COUNT(*) FROM pending_inbox WHERE raw_source = 'pdf_statement'"),
+      'Pending inbox': await count("SELECT COUNT(*) FROM pending_inbox WHERE status = 'pending'"),
+      'Outings': await count('SELECT COUNT(*) FROM outings WHERE deleted_at IS NULL'),
+      'Friend splits': await count('SELECT COUNT(*) FROM friend_splits WHERE deleted_at IS NULL'),
+      'Categories': await count('SELECT COUNT(*) FROM categories'),
+      'Merchant aliases': await count('SELECT COUNT(*) FROM merchant_aliases'),
+      'Merchant category memory': await count('SELECT COUNT(*) FROM merchant_memory'),
+      'Saved friends': await count('SELECT COUNT(*) FROM friends'),
+    };
   }
 
   Future<void> restoreTxn(Txn txn) async {
@@ -1767,7 +1976,7 @@ class PocketRepository {
         _webTxns.insert(0, txnObj);
         _webPendingInbox.add(
           PendingTransaction(
-            id: _uuid.v4(),
+            id: txnObj.id,
             amountPaise: item.amountPaise,
             direction: txnObj.direction,
             occurredAtMs: txnObj.occurredAtMs,
@@ -1884,7 +2093,7 @@ class PocketRepository {
         await txn.insert('txns', _txnToRow(txnObj));
 
         final marker = PendingTransaction(
-          id: _uuid.v4(),
+          id: txnObj.id,
           amountPaise: item.amountPaise,
           direction: txnObj.direction,
           occurredAtMs: txnObj.occurredAtMs,

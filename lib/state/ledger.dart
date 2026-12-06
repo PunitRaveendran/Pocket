@@ -31,6 +31,10 @@ final pdfStatementServiceProvider = Provider<PdfStatementService>(
   (ref) => const PdfStatementService(),
 );
 
+/// One-shot date jump request (for example after importing historical PDF rows)
+/// consumed by [TodayScreen].
+final todayDateJumpProvider = StateProvider<LocalDate?>((ref) => null);
+
 final ledgerProvider = AsyncNotifierProvider<LedgerNotifier, Ledger>(LedgerNotifier.new);
 
 class LedgerNotifier extends AsyncNotifier<Ledger> {
@@ -225,6 +229,21 @@ class LedgerNotifier extends AsyncNotifier<Ledger> {
     await _repo.softDeleteTxn(id);
     await _reload();
   }
+
+  Future<void> deleteTransactionsByIds(List<String> ids) async {
+    await _repo.deleteTransactionsByIds(ids);
+    await _reload();
+  }
+
+  Future<Set<String>> getPdfImportedTxnIds() => _repo.getPdfImportedTxnIds();
+
+  Future<int> clearPdfImportedTransactions() async {
+    final removed = await _repo.clearPdfImportedTransactions();
+    await _reload();
+    return removed;
+  }
+
+  Future<Map<String, int>> getDatabaseTableSummary() => _repo.getDatabaseTableSummary();
 
   Future<void> restoreTxn(Txn txn) async {
     await _repo.restoreTxn(txn);

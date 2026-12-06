@@ -11,6 +11,7 @@ import 'package:pocket/data/repository.dart';
 import 'package:pocket/state/ledger.dart';
 import 'package:pocket/theme/app_theme.dart';
 import 'package:pocket/theme/tokens.dart';
+import 'package:pocket/ui/sheets/database_explorer_sheet.dart';
 import 'package:pocket/ui/sheets/pdf_statement_import_sheet.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
 
@@ -523,5 +524,159 @@ void main() {
         ]),
       );
     });
+
+    test(
+      'softDeleteTxn clears PDF dedup marker for re-import and clearPdfImportedTransactions resets markers',
+      () async {
+        final repo = PocketRepository(PocketDatabase.instance, inMemory: true);
+        await repo.wipe();
+
+        final txns = [
+          PdfStatementTxn(
+            localDate: const LocalDate(2026, 11, 6),
+            occurredAt: DateTime(2026, 11, 6, 12, 0),
+            amountPaise: 5000,
+            isDebit: true,
+            merchant: 'Leela K',
+            note: 'bank statement',
+            suggestedCategoryId: 'other',
+            rawDescription: 'TO TRANSFER-UPI/DR/631090339954/Leela K/YESB',
+            referenceId: '631090339954',
+            fingerprint: 'del_fp_1',
+          ),
+          PdfStatementTxn(
+            localDate: const LocalDate(2026, 11, 8),
+            occurredAt: DateTime(2026, 11, 8, 12, 0),
+            amountPaise: 12000,
+            isDebit: false,
+            merchant: 'A Punit',
+            note: 'bank statement',
+            suggestedCategoryId: 'other',
+            rawDescription: 'BY TRANSFER-UPI/CR/631206247221/A Punit/YESB',
+            referenceId: '631206247221',
+            fingerprint: 'del_fp_2',
+          ),
+        ];
+
+        final first = await repo.importBankStatementTransactions(txns);
+        expect(first.importedCount, 2);
+
+        final second = await repo.importBankStatementTransactions(txns);
+        expect(second.importedCount, 0);
+        expect(second.skippedDuplicateCount, 2);
+
+        // Soft-delete the first imported txn -> its PDF dedup marker must also clear.
+        final deletedId = first.importedTxns.first.id;
+        await repo.softDeleteTxn(deletedId);
+
+        final afterDeleteLedger = await repo.load();
+        expect(afterDeleteLedger.transactions.length, 1);
+
+        // Re-importing the exact same statement now restores only the deleted row.
+        final reimport = await repo.importBankStatementTransactions(txns);
+        expect(reimport.importedCount, 1);
+        expect(reimport.skippedDuplicateCount, 1);
+
+        final summaryBeforeClear = await repo.getDatabaseTableSummary();
+        expect(summaryBeforeClear['Transactions (active)'], 2);
+        expect(summaryBeforeClear['PDF import markers'], 2);
+
+        final clearedCount = await repo.clearPdfImportedTransactions();
+        expect(clearedCount, 2);
+
+        final afterClearLedger = await repo.load();
+        expect(afterClearLedger.transactions, isEmpty);
+        final summaryAfterClear = await repo.getDatabaseTableSummary();
+        expect(summaryAfterClear['Transactions (active)'], 0);
+        expect(summaryAfterClear['PDF import markers'], 0);
+      },
+    );
+
+    testWidgets(
+      'DatabaseExplorerSheet shows imported items, tables summary, and deletes single row',
+      (tester) async {
+        final repo = PocketRepository(PocketDatabase.instance, inMemory: true);
+        await repo.wipe();
+
+        await repo.importBankStatementTransactions([
+          PdfStatementTxn(
+            localDate: const LocalDate(2026, 11, 6),
+            occurredAt: DateTime(2026, 11, 6, 12, 0),
+            amountPaise: 5000,
+            isDebit: true,
+            merchant: 'Leela K',
+            note: 'bank statement',
+            suggestedCategoryId: 'other',
+            rawDescription: 'TO TRANSFER-UPI/DR/631090339954/Leela K/YESB',
+            referenceId: '631090339954',
+            fingerprint: 'exp_fp_1',
+          ),
+          PdfStatementTxn(
+            localDate: const LocalDate(2026, 11, 8),
+            occurredAt: DateTime(2026, 11, 8, 12, 0),
+            amountPaise: 12000,
+            isDebit: false,
+            merchant: 'A Punit',
+            note: 'bank statement',
+            suggestedCategoryId: 'other',
+            rawDescription: 'BY TRANSFER-UPI/CR/631206247221/A Punit/YESB',
+            referenceId: '631206247221',
+            fingerprint: 'exp_fp_2',
+          ),
+        ]);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              repositoryProvider.overrideWithValue(repo),
+            ],
+            child: TokenScope(
+              tokens: PaperTokens.light,
+              child: MaterialApp(
+                theme: PocketTheme.of(Brightness.light),
+                home: Scaffold(
+                  body: Builder(
+                    builder: (ctx) => Center(
+                      child: ElevatedButton(
+                        onPressed: () => showDatabaseExplorerSheet(ctx),
+                        child: const Text('Open DB'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open DB'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Local Database'), findsOneWidget);
+        expect(find.text('Leela K'), findsOneWidget);
+        expect(find.text('A Punit'), findsOneWidget);
+        expect(find.text('PDF'), findsNWidgets(2));
+
+        // Delete the first visible transaction
+        await tester.tap(find.byTooltip('Delete transaction').first);
+        await tester.pumpAndSettle();
+
+        final afterDelete = await repo.load();
+        expect(afterDelete.transactions.length, 1);
+
+        // Switch to Tables tab and verify SQLite summary renders
+        await tester.tap(find.textContaining('Tables ('));
+        await tester.pumpAndSettle();
+
+        expect(find.text('SQLite Database Summary (pocket.db)'), findsOneWidget);
+        expect(find.text('PDF import markers'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('Clear All PDF Imports & Reset Markers'),
+          200,
+          scrollable: find.byType(Scrollable).last,
+        );
+        expect(find.text('Clear All PDF Imports & Reset Markers'), findsOneWidget);
+      },
+    );
   });
 }

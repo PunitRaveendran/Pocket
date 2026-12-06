@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
@@ -96,11 +97,11 @@ class BankStatementPdfParser {
   const BankStatementPdfParser._();
 
   static final _fullDateRegex = RegExp(
-    r'^(\d{1,2})\s*[-/\s]\s*([A-Za-z]{3,9}|\d{1,2})\s*[-/\s]\s*(\d{2,4})$',
+    r'^(\d{1,2})(?:\s*[-/]\s*([A-Za-z]{3,9}|\d{1,2})\s*[-/]\s*(\d{2,4})|\s+([A-Za-z]{3,9})\s+(20\d{2}|19\d{2}))\b',
   );
 
   static final _partialDateRegex = RegExp(
-    r'^(\d{1,2})\s+([A-Za-z]{3,9})$',
+    r'^(\d{1,2})\s+([A-Za-z]{3,9})\b',
   );
 
   static final _yearOnlyRegex = RegExp(r'^20\d{2}$');
@@ -1009,15 +1010,21 @@ class BankStatementPdfParser {
       } else {
         final moneyLeft = (debitAnchor ?? creditAnchor!).left;
         final moneyRight = (debitAnchor ?? creditAnchor!).right;
-        final candidate = (moneyRight - 75.0).clamp(descAnchor.left + 40.0, moneyLeft - 4.0);
-        descMaxX = candidate;
+        final lower = descAnchor.left + 40.0;
+        final upper = math.max(lower, moneyLeft - 4.0);
+        descMaxX = (moneyRight - 75.0).clamp(lower, upper);
       }
 
       final double? valueDateMaxX = valueAnchor != null ? descAnchor.left - 4.0 : null;
-      final double? refMaxX = refAnchor != null
-          ? ((debitAnchor?.left ?? creditAnchor!.left) - 42.0)
-              .clamp(refAnchor.right + 10.0, (debitAnchor?.left ?? creditAnchor!.left) - 4.0)
-          : null;
+      final double? refMaxX;
+      if (refAnchor != null) {
+        final moneyLeft = (debitAnchor ?? creditAnchor!).left;
+        final upper = math.max(refAnchor.right + 4.0, moneyLeft - 4.0);
+        final lower = math.min(refAnchor.right + 10.0, upper);
+        refMaxX = (moneyLeft - 42.0).clamp(lower, upper);
+      } else {
+        refMaxX = null;
+      }
 
       final debitRightX = debitAnchor?.right;
       final creditRightX = creditAnchor?.right;
@@ -1093,8 +1100,11 @@ class BankStatementPdfParser {
     final full = _fullDateRegex.firstMatch(clean);
     if (full != null) {
       final day = int.tryParse(full.group(1)!);
-      final month = _parseMonth(full.group(2)!);
-      var year = int.tryParse(full.group(3)!);
+      final monthStr = full.group(2) ?? full.group(4);
+      final yearStr = full.group(3) ?? full.group(5);
+      if (monthStr == null || yearStr == null) return null;
+      final month = _parseMonth(monthStr);
+      var year = int.tryParse(yearStr);
       if (day == null || month == null || year == null) return null;
       if (year < 100) year += 2000;
       return _safeLocalDate(year, month, day);
@@ -1105,7 +1115,11 @@ class BankStatementPdfParser {
       final day = int.tryParse(partial.group(1)!);
       final month = _parseMonth(partial.group(2)!);
       if (day == null || month == null) return null;
-      return _safeLocalDate(fallbackYear, month, day);
+      // Check if a 4-digit year appears right after (e.g. wrapped "11 Nov 2026")
+      final rest = clean.substring(partial.end).trim();
+      final yrMatch = RegExp(r'^(20\d{2})\b').firstMatch(rest);
+      final year = yrMatch != null ? (int.tryParse(yrMatch.group(1)!) ?? fallbackYear) : fallbackYear;
+      return _safeLocalDate(year, month, day);
     }
 
     return null;
